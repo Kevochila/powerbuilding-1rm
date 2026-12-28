@@ -126,6 +126,7 @@ function createCoachAPI(slot,training,loads,records){
     if(!e||!c||!Number.isFinite(increment)||increment<=0)return fail('Configura un perfil de equipo y un incremento válido.');
     if(!modes.includes(c.mode))return fail('Asistencia y lastre requieren decisión manual.');
     if(s.done[id])return fail('Sesión ya finalizada: consulta o ajusta manualmente.');
+    if(records(s).some(r=>r.session.id===id&&r.variant===v&&Object.keys(r.log).length))return fail('Ya registraste series efectivas de esta variante en la sesión: ajusta manualmente.');
     if(policy.noRecommendation)return fail('Sesión de prueba o prescripción especial: sin recomendación automática.');
     const sessions=s.program.sessions,at=sessions.findIndex(x=>x.id===id),prior=new Set(sessions.slice(0,at).map(x=>x.id));
     const now=Number.isFinite(policy.now)?policy.now:Date.now();
@@ -143,8 +144,8 @@ function createCoachAPI(slot,training,loads,records){
     const t=training.target(s,id,i),reps=range(t.reps??e.reps),rpe=range(t.rpe??e.rpe);
     const adaptation=training.enabled(s,id),complete=history.every(r=>Number.isInteger(r.log.reps)&&r.log.reps>0&&Number.isFinite(r.log.rpe)&&r.log.rpe>=1&&r.log.rpe<=10);
     const hold=reason=>({kind:'hold',weight:w,reason,source,sets:history.length});
-    if(!complete||!reps||!rpe||rpe.max>10||reps.max>100||!Number.isInteger(reps.min)||!Number.isInteger(reps.max))return hold('Faltan objetivos numéricos o RPE/repeticiones reales: mantener como referencia, sin aumento.');
-    const missed=history.some(r=>r.log.reps<reps.min||r.log.rpe>Math.min(rpe.max,8));
+    const validTargets=!!reps&&!!rpe&&rpe.max<=10&&reps.max<=100&&Number.isInteger(reps.min)&&Number.isInteger(reps.max);
+    const missed=history.some(r=>Number.isFinite(r.log.rpe)&&r.log.rpe>(validTargets?Math.min(rpe.max,8):8)||validTargets&&Number.isInteger(r.log.reps)&&r.log.reps<reps.min);
     // For bar total use a full increment; for per-side use the raw input increment.
     // Cap changes by nominal weight where defined, and also by raw weight otherwise.
     const baseline=loads.describe(w,c).nominal??w,delta=c.mode==='plates_side'?2*increment:['dumbbell_each','machine_arm'].includes(c.mode)?increment*c.units:increment;
@@ -153,8 +154,12 @@ function createCoachAPI(slot,training,loads,records){
       if(usable(c,lower)&&delta<=baseline*.10+1e-8)return {kind:'reduce',weight:lower,source,sets:history.length,reason:'RPE alto o repeticiones por debajo del objetivo. Considera bajar un incremento.'};
       return fail('RPE alto o repeticiones insuficientes. Reduce manualmente; el incremento configurado no permite un ajuste pequeño.');
     }
+    if(!complete||!validTargets)return hold('Faltan objetivos numéricos o RPE/repeticiones reales: mantener como referencia, sin aumento.');
     if(adaptation||policy.noIncrease||e.deload===true||e.percent&&String(e.percent).trim().toUpperCase()!=='N/A'&&String(e.percent).trim()!=='—')return hold('Readaptación, descarga o prescripción porcentual: no se propone aumentar.');
-    if(!same||history.length<2||history.length<training.count(s,id,i)||history.some(r=>r.log.reps<reps.max||r.log.rpe>Math.min(rpe.min-1,7)))return hold('No hay margen suficiente en todas las series para proponer un aumento.');
+    const previousSlots=new Set(history.map(r=>r.key.slice(0,r.key.lastIndexOf('|'))));
+    const priorIndex=Number(history[0].key.split('|').at(-2)),priorActive=variant(s,source,priorIndex)===v;
+    const priorRequired=priorActive&&previousSlots.size===1?training.tally(s,source,priorIndex).required:Infinity;
+    if(!same||history.length<2||history.length<priorRequired||history.length<training.count(s,id,i)||history.some(r=>r.log.reps<reps.max||r.log.rpe>Math.min(rpe.min-1,7)))return hold('No hay margen suficiente en todas las series para proponer un aumento.');
     if(!usable(c,upper)||delta>baseline*.05+1e-8)return hold('El incremento configurado supera el límite conservador del 5%.');
     return {kind:'increase',weight:upper,source,sets:history.length,reason:'Todas las series comparables alcanzaron las repeticiones altas con margen de RPE. Aumento opcional de un incremento (máximo 5%).'};
   }
@@ -188,7 +193,7 @@ function createCoachAPI(slot,training,loads,records){
   }
   function editPlan(s,index,j,k,v){
     const p=s.v2.coach.plans[index],w=p?.warmups[j];need(w&&['weight','reps','rest'].includes(k),'Calentamiento inexistente');need(!Object.keys(w.actual).length,'El calentamiento ya tiene datos reales; crea un plan nuevo para cambiar la prescripción.');
-    need(k==='weight'&&(v===null||num(v)&&v<p.target&&(p.context.mode!=='bar_total'||v>=p.context.barLb))||k==='reps'&&Number.isInteger(v)&&v>=1&&v<=100||k==='rest'&&Number.isInteger(v)&&v>=0&&v<=3600,'Objetivo de calentamiento inválido (peso inferior al de trabajo)');w[k]=v;
+    need(k==='weight'&&(v===null||num(v)&&(p.context.mode==='assisted'?v>=p.target:v<=p.target)&&(p.context.mode!=='bar_total'||v>=p.context.barLb))||k==='reps'&&Number.isInteger(v)&&v>=1&&v<=100||k==='rest'&&Number.isInteger(v)&&v>=0&&v<=3600,'Objetivo inválido: no más carga que el trabajo; en asistencia, no menos ayuda');w[k]=v;
   }
   function actual(s,index,j,k,v){
     const w=s.v2.coach.plans[index]?.warmups[j];need(w&&['weight','reps','rpe','done'].includes(k),'Serie de calentamiento inexistente');const next={...w.actual};
