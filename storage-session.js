@@ -158,7 +158,7 @@ function createCoachAPI(slot,training,loads,records){
     }
     if(!complete||!validTargets)return hold('Faltan objetivos numéricos o RPE/repeticiones reales: mantener como referencia, sin aumento.');
     if(policy.noIncrease&&policy.recoveryReason)return hold(policy.recoveryReason+' Sin aumento de carga.');
-    if(adaptation||policy.noIncrease||e.deload===true||e.percent&&String(e.percent).trim().toUpperCase()!=='N/A'&&String(e.percent).trim()!=='—')return hold('Readaptación, descarga o prescripción porcentual: no se propone aumentar.');
+    if(adaptation||policy.noIncrease||e.deload===true||s.program.sessions.find(x=>x.id===id)?.kind==='deload'||e.percent&&String(e.percent).trim().toUpperCase()!=='N/A'&&String(e.percent).trim()!=='—')return hold('Readaptación, descarga o prescripción porcentual: no se propone aumentar.');
     const previousSlots=new Set(history.map(r=>r.key.slice(0,r.key.lastIndexOf('|'))));
     const priorIndex=Number(history[0].key.split('|').at(-2)),priorActive=variant(s,source,priorIndex)===v;
     const priorRequired=priorActive&&previousSlots.size===1?training.tally(s,source,priorIndex).required:Infinity;
