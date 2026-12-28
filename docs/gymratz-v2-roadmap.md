@@ -1,7 +1,7 @@
 # GymratZ V2 — plan ampliado
 
 ## Estado y orden
-La identidad oficial del proyecto es GymratZ (G = GPT, Z = Zoloeta), lema propuesto por el propietario: Train. Track. Evolve. La marca todavía no se ha aplicado al binario web ni al manifiesto. Se conserva la ruta pública, repositorio y origen existentes.
+La identidad oficial del proyecto es GymratZ (G = GPT, Z = Zoloeta), lema propuesto por el propietario: Train. Track. Evolve. La marca está aplicada en desarrollo al encabezado, título, iconos y manifiesto; producción intacta. Se conserva la ruta pública, repositorio y origen existentes.
 
 | Etapa | Alcance | Estado |
 |---|---|---|
@@ -15,7 +15,7 @@ La identidad oficial del proyecto es GymratZ (G = GPT, Z = Zoloeta), lema propue
 | 8 | Fundamentos universales: esquema JSON estable, adaptador legado, validación, previsualización | Implementado; validación real pendiente |
 | 9 | Biblioteca privada multiprograma, creación/editor, importación, selección, archivo, migración | Implementado; validación real pendiente |
 | 10 | Apariencia accesible: oscuro, claro, sistema, acentos y vista previa | Implementado; validación real pendiente |
-| 11 | Identidad visual GymratZ, icono, manifiesto y ayuda de instalación | Pendiente |
+| 11 | Identidad visual GymratZ, icono, manifiesto y ayuda de instalación | Implementado; validación en dispositivo pendiente |
 | 12 | Pruebas finales, actualización instalada, recuperación y autorización de publicación | Pendiente |
 
 Los puntos 11 y 12 de los nuevos requisitos del propietario se distribuyen en etapas 5–12; la numeración de esta tabla organiza la implementación y no sustituye sus requisitos.

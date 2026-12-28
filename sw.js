@@ -1,6 +1,6 @@
 'use strict';
-const CACHE='powerbuilding-app-v2-dev11';
-const FILES=['./index.html','./storage.js','./storage-session.js','./app.js','./manifest.webmanifest','./icon-192.png','./icon-512.png','./apple-touch-icon.png','./logo.svg'];
+const CACHE='powerbuilding-app-v2-dev11b';
+const FILES=['./index.html','./storage.js','./storage-session.js','./app.js','./manifest.webmanifest','./icon-192.png','./icon-512.png','./apple-touch-icon.png','./logo.svg','./docs/schema/gymratz-program-v1.schema.json','./docs/examples/program-v1.example.json'];
 const urls=FILES.map(x=>new URL(x,self.registration.scope).href);
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(urls.map(u=>new Request(u,{cache:'reload'}))))));
 // Do not skipWaiting or claim: existing clients finish with the old worker.
