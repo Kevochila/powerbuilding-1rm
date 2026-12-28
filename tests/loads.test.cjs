@@ -12,6 +12,7 @@ function tests(PB,API,app){
  test('Confirmation changes metadata only',()=>{const s=make();L.confirm(s,k,variant,smith);L.confirm(s,'demo|0|1',variant,{mode:'bodyweight_added',equipment:'Bar'});check(PB.eq(s.logs,raw.logs)&&s.v2.loadTypes[k]==='plates_side'&&!('weight'in s.logs['demo|0|1']));reject(()=>API.v1Export(s))});
  test('Historical snapshots independent of profiles',()=>{const s=make();L.confirm(s,k,variant,smith);L.setSmith(s,30);L.setProfile(s,variant,{...smith,barLb:30});check(L.describe(s.logs[k].weight,s.v2.loadDetails[k]).nominal===65&&L.profile(s,variant).barLb===30)});
  test('Explicit profile only applied to new record',()=>{const s=make();L.setProfile(s,variant,smith);s.logs['demo|0|2']={weight:10};API.markLog(s,'demo|0|2');L.applyNew(s,'demo|0|2',variant);check(s.v2.loadTypes['demo|0|2']==='plates_side'&&s.v2.loadTypes[k]==='unknown')});
+ test('Removing a profile does not change historical contexts',()=>{const s=make();L.setProfile(s,variant,smith);L.confirm(s,k,variant,smith);L.setProfile(s,variant,{mode:'unknown'});check(!L.profile(s,variant)&&s.v2.loadDetails[k].barLb===25&&PB.eq(s.logs,raw.logs))});
  test('Archived metadata preserved and editable',()=>{const s=make();L.confirm(s,k,variant,smith);API.changeVariant(s,'demo',0,'Smith Pause Bench Press');check(s.v2.archives[0].loadDetails[k].barLb===25);L.confirm(s,k,variant,{...smith,barLb:30});API.changeVariant(s,'demo',0,variant);check(s.v2.loadDetails[k].barLb===30&&PB.eq(s.logs,raw.logs))});
  test('Backup roundtrip and reversible confirmation',()=>{const s=make();L.confirm(s,k,variant,smith);const p=API.portable(s);check(PB.eq(API.prepare(JSON.stringify(p)),p));L.confirm(s,k,variant,{mode:'unknown'});check(PB.eq(API.v1Export(s),raw))});
  test('Invalid details rejected',()=>{const s=make();reject(()=>L.confirm(s,k,variant,{mode:'plates_side',equipment:'Smith'}));check(s.v2.loadTypes[k]==='unknown');L.confirm(s,k,variant,smith);delete s.v2.loadDetails[k];reject(()=>API.normalize(s))});
@@ -21,13 +22,13 @@ function tests(PB,API,app){
  function launch(){
    const map=new Map([[PB.V1,JSON.stringify(raw)]]),m={getItem:k=>map.has(k)?map.get(k):null,setItem:(k,v)=>map.set(k,v)},nodes=new Map(),events={},alerts=[];
    const node=id=>{if(!nodes.has(id))nodes.set(id,{innerHTML:'',textContent:'',value:'',scrollIntoView(){}});return nodes.get(id)};
-   const doc={getElementById:id=>['nav','status','app'].includes(id)||/^(profile|record)-/.test(id)?node(id):null,addEventListener:(n,f)=>events[n]=f};
+   const doc={getElementById:id=>['nav','status','app'].includes(id)||/^(profile|record|load-row)-/.test(id)?node(id):null,addEventListener:(n,f)=>events[n]=f};
    new Function('PBStorage','PBSession','localStorage','document','window','navigator','setInterval','confirm','alert',app)(PB,API,m,doc,{addEventListener(){},scrollTo(){}},{},()=>{},()=>true,x=>alerts.push(x));
    const click=dataset=>events.click({target:{closest:()=>({dataset})}}),input=(dataset,value)=>events.input({target:{dataset,value,type:'number'}});
    function form(prefix){for(const [id,value] of Object.entries({mode:'plates_side',equipment:'Smith A',bar:'25',units:'',body:''}))node(prefix+'-'+id).value=value}
    return {node,click,input,form,alerts,state:()=>API.open(m).state};
  }
- test('App saves profile and classifies new weight only',()=>{const x=launch();x.click({nav:'routine'});x.form('profile-0');x.click({saveprofile:'0'});x.input({log:'0|2|weight'},'20');const s=x.state();check(s.v2.loadTypes['demo|0|2']==='plates_side'&&s.v2.loadTypes[k]==='unknown'&&s.logs[k].weight===20)});
+ test('App saves profile and classifies new weight only',()=>{const x=launch();x.click({nav:'routine'});x.form('profile-0');x.click({saveprofile:'0'});x.input({log:'0|2|weight'},'20');const s=x.state();check(s.v2.loadTypes['demo|0|2']==='plates_side'&&s.v2.loadTypes[k]==='unknown'&&s.logs[k].weight===20&&x.node('load-row-0-2').innerHTML.includes('Total nominal: 65 lb'))});
  test('App history confirmation retains numbers',()=>{const x=launch();x.click({nav:'history'});check(x.node('app').innerHTML.includes('Peso no registrado'));x.form('record-1');x.click({confirmload:'1'});const s=x.state();check(s.v2.loadTypes[k]==='plates_side'&&PB.eq(s.logs,raw.logs)&&x.node('app').innerHTML.includes('Total nominal: 65 lb'))});
  return results;
 }

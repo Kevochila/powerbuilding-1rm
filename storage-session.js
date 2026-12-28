@@ -66,7 +66,7 @@ function createLoadAPI(){
  }
  function setSmith(s,v){need(num(v),'Barra inválida');s.v2.equipment.smithBarLb=v}
  const profile=(s,v)=>s.v2.equipment.profiles.find(p=>p.variant===v)?.context;
- function setProfile(s,v,c){need(typeof v==='string'&&v.length,'Variante inválida');const x=context(c),p=s.v2.equipment.profiles.find(p=>p.variant===v);if(p)p.context=x;else s.v2.equipment.profiles.push({variant:v,context:x});return x}
+ function setProfile(s,v,c){need(typeof v==='string'&&v.length,'Variante inválida');if(c.mode==='unknown'){s.v2.equipment.profiles=s.v2.equipment.profiles.filter(p=>p.variant!==v);return null}const x=context(c),p=s.v2.equipment.profiles.find(p=>p.variant===v);if(p)p.context=x;else s.v2.equipment.profiles.push({variant:v,context:x});return x}
  function confirm(s,k,v,c){
   const slot=k.slice(0,k.lastIndexOf('|')),pos=slot.lastIndexOf('|'),id=slot.slice(0,pos),i=Number(slot.slice(pos+1)),e=s.program?.sessions.find(x=>x.id===id)?.exercises[i];
   need(e,'Serie inexistente');let t,d;
