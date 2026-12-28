@@ -517,7 +517,18 @@ function createLibraryAPI(PB,normalize,portable,v1Export,programs,theme){
   function setAppearance(next,a){current(next);const r=pack(root,next);r.preferences.appearance=theme.validate(a);write(r);return {...r.preferences.appearance}}
   return {get state(){return state},check,save,replace,appearance:()=>({...root.preferences.appearance}),setAppearance,add:(s,c)=>transition(s,add,c),choose:(s,id)=>transition(s,choose,id),archive:(s,id)=>transition(s,archive,id),restore:(s,id)=>transition(s,restore,id),list:()=>list(root),exportDraft:s=>{current(s);const r=pack(root,s);validate(r);return exportRoot(r)},export:s=>{current(s);check();return exportRoot(pack(root,s))},exportV1:s=>{current(s);check();return oldExport(pack(root,s))},activeId:()=>root.activeProgramId}
  }
- return {format,validate,migrate,prepare,active,add,choose,archive,restore,list,open,exportRoot,oldExport};
+ function recover(storage,raw,observed){
+  const r=prepare(raw),legacy=storage.getItem(V1),existing=storage.getItem(V2);
+  need(observed&&legacy===observed.v1&&existing===observed.v2,'El almacenamiento cambió desde la revisión; vuelve a abrir y exportar las copias');
+  const check=()=>need(storage.getItem(V1)===legacy&&storage.getItem(V2)===existing,'El almacenamiento cambió durante la recuperación');
+  r.legacyBaseline=legacy;validate(r);const next=JSON.stringify(r);
+  // Preserve the current V2 byte for byte even if it cannot be parsed.
+  check();
+  if(existing!==null){const key='powerbuilding-1rm-v2-recovery-'+new Date().toISOString()+'-'+Math.random().toString(36).slice(2);need(storage.getItem(key)===null,'Colisión de respaldo');storage.setItem(key,existing);need(storage.getItem(key)===existing,'No se pudo verificar la copia anterior')}
+  check();storage.setItem(V2,next);need(storage.getItem(V2)===next&&storage.getItem(V1)===legacy,'No se pudo verificar la recuperación');
+  return exportRoot(r);
+ }
+ return {format,validate,migrate,prepare,active,add,choose,archive,restore,list,open,exportRoot,oldExport,recover};
 }
 function createSessionAPI(PB){
   const {V1,V2}=PB,own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),clone=x=>JSON.parse(JSON.stringify(x));
