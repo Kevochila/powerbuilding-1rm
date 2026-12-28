@@ -16,7 +16,7 @@ La identidad oficial del proyecto es GymratZ (G = GPT, Z = Zoloeta), lema propue
 | 9 | Biblioteca privada multiprograma, creación/editor, importación, selección, archivo, migración | Implementado; validación real pendiente |
 | 10 | Apariencia accesible: oscuro, claro, sistema, acentos y vista previa | Implementado; validación real pendiente |
 | 11 | Identidad visual GymratZ, icono, manifiesto y ayuda de instalación | Implementado; validación en dispositivo pendiente |
-| 12 | Pruebas finales, actualización instalada, recuperación y autorización de publicación | Pendiente |
+| 12 | Pruebas finales, actualización instalada, recuperación y autorización de publicación | RC1 preparado; pruebas automatizadas aprobadas; dispositivos reales y autorización pendientes |
 
 Los puntos 11 y 12 de los nuevos requisitos del propietario se distribuyen en etapas 5–12; la numeración de esta tabla organiza la implementación y no sustituye sus requisitos.
 
