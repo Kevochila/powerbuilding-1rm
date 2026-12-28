@@ -127,7 +127,7 @@ function createCoachAPI(slot,training,loads,records){
     if(!modes.includes(c.mode))return fail('Asistencia y lastre requieren decisión manual.');
     if(s.done[id])return fail('Sesión ya finalizada: consulta o ajusta manualmente.');
     if(records(s).some(r=>r.session.id===id&&r.variant===v&&Object.keys(r.log).length))return fail('Ya registraste series efectivas de esta variante en la sesión: ajusta manualmente.');
-    if(policy.noRecommendation)return fail('Sesión de prueba o prescripción especial: sin recomendación automática.');
+    if(policy.noRecommendation)return fail(policy.recoveryReason||'Sesión de prueba o prescripción especial: sin recomendación automática.');
     const sessions=s.program.sessions,at=sessions.findIndex(x=>x.id===id),prior=new Set(sessions.slice(0,at).map(x=>x.id));
     const now=Number.isFinite(policy.now)?policy.now:Date.now();
     const rows=records(s).filter(r=>r.variant===v&&prior.has(r.session.id));
@@ -155,6 +155,7 @@ function createCoachAPI(slot,training,loads,records){
       return fail('RPE alto o repeticiones insuficientes. Reduce manualmente; el incremento configurado no permite un ajuste pequeño.');
     }
     if(!complete||!validTargets)return hold('Faltan objetivos numéricos o RPE/repeticiones reales: mantener como referencia, sin aumento.');
+    if(policy.noIncrease&&policy.recoveryReason)return hold(policy.recoveryReason+' Sin aumento de carga.');
     if(adaptation||policy.noIncrease||e.deload===true||e.percent&&String(e.percent).trim().toUpperCase()!=='N/A'&&String(e.percent).trim()!=='—')return hold('Readaptación, descarga o prescripción porcentual: no se propone aumentar.');
     const previousSlots=new Set(history.map(r=>r.key.slice(0,r.key.lastIndexOf('|'))));
     const priorIndex=Number(history[0].key.split('|').at(-2)),priorActive=variant(s,source,priorIndex)===v;
@@ -205,12 +206,67 @@ function createCoachAPI(slot,training,loads,records){
   const empty=s=>s.v2.coach.plans.length===0;
   return {normalize,plans,current,recommendation,ramp,create,addWarmup,editPlan,actual,empty};
 }
+function createRecoveryAPI(records){
+ const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x),need=(v,m)=>{if(!v)throw Error(m)},copy=x=>JSON.parse(JSON.stringify(x));
+ const finite=(x,a,b)=>Number.isFinite(x)&&x>=a&&x<=b;
+ const dayKey=(d=new Date())=>String(d.getFullYear()).padStart(4,'0')+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+ function validDay(x){if(typeof x!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(x))return false;const t=new Date(x+'T12:00:00Z');return Number.isFinite(+t)&&t.toISOString().slice(0,10)===x}
+ function shift(day,n){need(validDay(day)&&Number.isInteger(n),'Fecha inválida');const d=new Date(day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)}
+ const session=(s,id)=>s.program?.sessions.find(x=>x.id===id);
+ const fields={sleep:v=>finite(v,0,24),energy:v=>Number.isInteger(v)&&finite(v,1,5),fatigue:v=>Number.isInteger(v)&&finite(v,1,5),soreness:v=>Number.isInteger(v)&&finite(v,0,5),pain:v=>typeof v==='boolean',cardioMinutes:v=>finite(v,0,1440),cardioCalories:v=>finite(v,0,10000),cardioType:v=>typeof v==='string'&&v.length<=100,rest:v=>typeof v==='boolean',note:v=>typeof v==='string'&&v.length<=1000};
+ function validData(data){need(obj(data),'Registro diario inválido');for(const [k,v] of Object.entries(data))need(own(fields,k)&&fields[k](v),'Valor inválido: '+k);return data}
+ function normalize(s){
+  if(!own(s.v2,'recovery'))s.v2.recovery={days:[],schedule:[]};
+  const r=s.v2.recovery;need(obj(r)&&Array.isArray(r.days)&&Array.isArray(r.schedule),'Calendario inválido');
+  const days=new Set(),ids=new Set();
+  for(const d of r.days){need(obj(d)&&validDay(d.day)&&!days.has(d.day),'Fecha diaria inválida o duplicada');days.add(d.day);validData(d.data)}
+  for(const e of r.schedule){need(obj(e)&&typeof e.sessionId==='string'&&session(s,e.sessionId)&&!ids.has(e.sessionId)&&(e.day===null||validDay(e.day))&&Array.isArray(e.history)&&e.history.every(x=>x===null||validDay(x)),'Sesión programada inválida');ids.add(e.sessionId)}
+  return s;
+ }
+ const daily=(s,day)=>s.v2.recovery.days.find(x=>x.day===day)?.data||{};
+ function saveDay(s,day,data){need(validDay(day),'Fecha inválida');validData(data);const x=s.v2.recovery.days.find(x=>x.day===day);if(x)x.data=copy(data);else s.v2.recovery.days.push({day,data:copy(data)})}
+ function schedule(s,id,day){
+  need(session(s,id)&&(day===null||validDay(day)),'Fecha o sesión inválida');need(!s.done[id],'La sesión ya está finalizada; se conserva su planificación anterior.');
+  let e=s.v2.recovery.schedule.find(x=>x.sessionId===id);if(!e){if(day===null)return;e={sessionId:id,day,history:[]};s.v2.recovery.schedule.push(e)}else if(e.day!==day){e.history.push(e.day);e.day=day}
+ }
+ function localStamp(stamp){const d=new Date(stamp);return Number.isFinite(+d)?dayKey(d):null}
+ function events(s,day){
+  need(validDay(day),'Fecha inválida');
+  return {planned:s.v2.recovery.schedule.filter(x=>x.day===day).map(x=>({id:x.sessionId,completed:!!s.done[x.sessionId]})),completed:Object.entries(s.done).filter(([,t])=>localStamp(t)===day).map(([id])=>id),data:daily(s,day)};
+ }
+ function elapsed(s,variant,now=Date.now()){
+  let last=null,same=null,invalid=false;
+  function add(stamp,match){const t=Date.parse(stamp);if(!Number.isFinite(t)||t>now){invalid=true;return}if(last===null||t>last)last=t;if(match&&(same===null||t>same))same=t}
+  for(const t of Object.values(s.done))add(t,false);
+  for(const r of records(s))if(r.log.done){add(r.log.date,r.variant===variant)}
+  return {hours:last===null?null:(now-last)/3600000,sameHours:same===null?null:(now-same)/3600000,invalid};
+ }
+ function policy(s,variant,now=Date.now(),day=dayKey(new Date(now))){
+  const d=daily(s,day),e=elapsed(s,variant,now),reasons=[];
+  let level='normal';
+  const caution=x=>{if(level==='normal')level='caution';reasons.push(x)},manual=x=>{level='manual';reasons.push(x)};
+  if(d.pain===true)manual('Dolor no habitual: evita entrenar el movimiento doloroso; si es intenso o persiste, busca valoración.');
+  if(d.rest===true)caution('Día marcado como descanso de fuerza.');
+  if(d.sleep!=null&&d.sleep<5)manual('Sueño muy corto: decide si conviene descansar o entrenar ligero.');
+  else if(d.sleep!=null&&d.sleep<7)caution('Sueño inferior a 7 horas.');
+  if(d.energy===1||d.fatigue===5||d.soreness===5)manual('Energía muy baja, fatiga o molestia muscular muy elevada.');
+  else if(d.energy===2||d.fatigue===4||d.soreness===4)caution('Recuperación subjetiva limitada.');
+  if(!['sleep','energy','fatigue','soreness','pain'].every(k=>own(d,k)))caution('Falta completar el registro de recuperación de hoy.');
+  if(e.invalid)caution('Hay fechas de entrenamiento faltantes o futuras; no se estima un aumento.');
+  if(e.hours!==null&&e.hours<24)caution('Menos de 24 horas desde la última actividad de fuerza registrada.');
+  if(e.sameHours!==null&&e.sameHours<24)manual('Menos de 24 horas desde series realizadas de esta variante.');
+  else if(e.sameHours!==null&&e.sameHours<48)caution('Menos de 48 horas desde series realizadas de esta variante.');
+  return {level,reasons,hours:e.hours,sameHours:e.sameHours,noIncrease:level!=='normal',noRecommendation:level==='manual'};
+ }
+ function empty(s){return !s.v2.recovery.days.length&&!s.v2.recovery.schedule.length}
+ return {normalize,dayKey,validDay,shift,daily,saveDay,schedule,events,elapsed,policy,empty};
+}
 function createSessionAPI(PB){
   const {V1,V2}=PB,own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),clone=x=>JSON.parse(JSON.stringify(x));
   const need=(ok,msg)=>{if(!ok)throw Error(msg)};
   const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
   const slot=(s,id,i)=>s.program?.sessions.find(x=>x.id===id)?.exercises[i];
-  const training=trainingAPI(slot),loads=createLoadAPI(),coach=createCoachAPI(slot,training,loads,records);
+  const training=trainingAPI(slot),loads=createLoadAPI(),coach=createCoachAPI(slot,training,loads,records),recovery=createRecoveryAPI(records);
   function normalize(s){
     PB.validate(s); need(s.version===2,'Se requiere V2');
     if(!own(s.v2,'archives'))s.v2.archives=[];
@@ -227,7 +283,7 @@ function createSessionAPI(PB){
       // Reuse the V1/V2 validator for the archived records, without recursion.
       PB.validate({...s,logs:a.logs,v2:{loadTypes:a.loadTypes}});
     }
-    return coach.normalize(loads.normalize(training.normalize(s)));
+    return recovery.normalize(coach.normalize(loads.normalize(training.normalize(s))));
   }
   function changeVariant(s,id,i,variant){
     normalize(s);const e=slot(s,id,i),k=id+'|'+i;
@@ -291,13 +347,14 @@ function createSessionAPI(PB){
   function v1Export(s){
     normalize(s);need(s.v2.archives.length===0,'Hay variantes archivadas. V1 no puede representarlas; conserva el respaldo V2 y no reviertas todavía.');
     need(Object.values(s.v2.loadTypes).every(x=>x==='unknown'),'V1 no conserva los tipos de carga confirmados');
-    need(Object.keys(s.v2).every(k=>['archives','loadTypes','legacyBaseline','training','equipment','loadDetails','coach'].includes(k)),'V1 no representa todos los metadatos nuevos');
+    need(Object.keys(s.v2).every(k=>['archives','loadTypes','legacyBaseline','training','equipment','loadDetails','coach','recovery'].includes(k)),'V1 no representa todos los metadatos nuevos');
+    need(recovery.empty(s),'V1 no conserva el calendario o registros de recuperación');
     need(coach.empty(s),'V1 no conserva los calentamientos o planes aceptados');
     need(loads.empty(s),'V1 no conserva los perfiles o detalles de carga');
     need(training.empty(s),'V1 no puede conservar las adaptaciones o correcciones');
     const x=clone(s);delete x.v2;x.version=1;PB.validate(x);return x;
   }
-  return {open,normalize,changeVariant,changeCount,records,markLog,portable,prepare,v1Export,training,loads,coach};
+  return {open,normalize,changeVariant,changeCount,records,markLog,portable,prepare,v1Export,training,loads,coach,recovery};
 }
 const PBSession=createSessionAPI(typeof PBStorage!=='undefined'?PBStorage:require('./storage.js'));
 if(typeof module!=='undefined'&&module.exports)module.exports=PBSession;
