@@ -435,7 +435,26 @@ function createProgramAPI(PB){
  function install(s,c){need(canInstall(s),'Importación','Ya hay una rutina o historial. Espera a la biblioteca multiprograma; no se reemplazará nada');const p=c.kind==='universal'?adapt(c.definition):legacy(c.definition);need(PB.eq(p,c.program),'Importación','La vista previa cambió; vuelve a validar');const n=copy(s);n.program=p;n.selected=null;PB.validate(n);return n}
  return {schema:copy(schema),validate,adapt,validateStored,isUniversal,inspect,eligible,summary,canInstall,install,prescriptionText,effortText};
 }
-function createLibraryAPI(PB,normalize,portable,v1Export,programs){
+function createThemeAPI(){
+ const defaults=Object.freeze({mode:'dark',accent:'#bb252f'}),presets=Object.freeze([['Rojo original','#bb252f'],['Azul','#2563eb'],['Verde','#16834a'],['Violeta','#8b5cf6'],['Rosa','#db2777'],['Naranja','#ea580c'],['Turquesa','#0891b2']].map(Object.freeze));
+ const hex=x=>typeof x==='string'&&/^#[0-9a-f]{6}$/i.test(x);
+ function validate(x){if(!x||typeof x!=='object'||Array.isArray(x)||Object.keys(x).length!==2||!['dark','light','system'].includes(x.mode)||!hex(x.accent))throw Error('Apariencia inválida: elige modo y color hexadecimal #RRGGBB');return {mode:x.mode,accent:x.accent.toLowerCase()}}
+ function luminance(c){if(!hex(c))throw Error('Color inválido');const a=[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);return .2126*a[0]+.7152*a[1]+.0722*a[2]}
+ function contrast(a,b){const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)}
+ function mix(a,b,t){return '#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-t)+parseInt(b.slice(i,i+2),16)*t).toString(16).padStart(2,'0')).join('')}
+ function palette(x,systemDark=true){
+  const a=validate(x),mode=a.mode==='system'?(systemDark?'dark':'light'):a.mode,dark=mode==='dark';
+  const t=dark?{bg:'#17171a',panel:'#232327',control:'#303035',nav:'#202024',timer:'#2c2c30',text:'#f6f6f7',muted:'#c1c1ca',line:'#8b8b96',track:'#45454c',success:'#a0dfb2',warning:'#ffcc91',error:'#ffb2b5'}:{bg:'#f5f5f7',panel:'#ffffff',control:'#f0f0f3',nav:'#ffffff',timer:'#f0f0f3',text:'#17171a',muted:'#52525b',line:'#767680',track:'#d4d4da',success:'#116532',warning:'#854500',error:'#9e1c29'};
+  t.hero=mix(t.panel,a.accent,.10);const surfaces=[t.bg,t.panel,t.control,t.nav,t.timer,t.hero,t.track];
+  function accessible(c,ratio){const end=dark?'#ffffff':'#000000';for(let i=0;i<=100;i++){const v=mix(c,end,i/100);if(surfaces.every(s=>contrast(v,s)>=ratio))return v}return end}
+  t.accent=a.accent;t['on-accent']=contrast(a.accent,'#ffffff')>=contrast(a.accent,'#000000')?'#ffffff':'#000000';
+  t['accent-text']=accessible(a.accent,4.5);t['chart-accent']=accessible(a.accent,3);t.focus=t['accent-text'];t['accent-border']=accessible(a.accent,3);
+  t['on-accent-muted']=t['on-accent'];
+  return {mode,tokens:t};
+ }
+ return Object.freeze({defaults,presets,hex,validate,luminance,contrast,palette});
+}
+function createLibraryAPI(PB,normalize,portable,v1Export,programs,theme){
  const {V1,V2}=PB,own=(x,k)=>Object.prototype.hasOwnProperty.call(x,k),obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x),clone=x=>JSON.parse(JSON.stringify(x)),need=(x,m)=>{if(!x)throw Error(m)},format='gymratz.library',date=x=>typeof x==='string'&&Number.isFinite(Date.parse(x));
  const prefs=s=>({unit:s.unit,round:s.round,bar:s.bar,smithBarLb:s.v2.equipment.smithBarLb});
  function split(s){const x=portable(s);for(const k of ['unit','round','bar'])delete x[k];delete x.v2.equipment.smithBarLb;return x}
@@ -445,7 +464,8 @@ function createLibraryAPI(PB,normalize,portable,v1Export,programs){
  function validate(r){
   need(obj(r)&&r.format===format&&r.schemaVersion===1&&r.version===3,'Versión de biblioteca incompatible');
   need(Object.keys(r).every(k=>['format','schemaVersion','version','preferences','activeProgramId','entries','workspace','legacyBaseline'].includes(k)),'Campos desconocidos de biblioteca');
-  const p=r.preferences;need(obj(p)&&Object.keys(p).length===4&&['lb','kg'].includes(p.unit)&&Number.isFinite(p.round)&&p.round>0&&Number.isFinite(p.bar)&&p.bar>0&&Number.isFinite(p.smithBarLb)&&p.smithBarLb>=0,'Preferencias de biblioteca inválidas');
+  const p=r.preferences;need(obj(p)&&Object.keys(p).every(k=>['unit','round','bar','smithBarLb','appearance'].includes(k))&&['lb','kg'].includes(p.unit)&&Number.isFinite(p.round)&&p.round>0&&Number.isFinite(p.bar)&&p.bar>0&&Number.isFinite(p.smithBarLb)&&p.smithBarLb>=0,'Preferencias de biblioteca inválidas');
+  if(own(p,'appearance'))p.appearance=theme.validate(p.appearance);else p.appearance={...theme.defaults};
   need(Array.isArray(r.entries)&&r.entries.length<=100,'Biblioteca inválida (máximo 100 programas)');
   if(own(r,'legacyBaseline'))need(r.legacyBaseline===null||typeof r.legacyBaseline==='string','Referencia V1 inválida');
   function checkState(x,hasProgram){need(obj(x)&&obj(x.v2)&&obj(x.v2.equipment)&&!own(x,'unit')&&!own(x,'round')&&!own(x,'bar')&&!own(x.v2.equipment,'smithBarLb')&&!own(x.v2,'legacyBaseline'),'Estado de programa inválido o preferencias duplicadas');const s=join(x,p);need((s.program!==null)===hasProgram,'Programa o espacio sin rutina inválido');return s}
@@ -453,19 +473,19 @@ function createLibraryAPI(PB,normalize,portable,v1Export,programs){
   for(const e of r.entries){need(obj(e)&&Object.keys(e).every(k=>['id','created','archived','state'].includes(k))&&typeof e.id==='string'&&/^p-[a-z0-9]+-[a-z0-9]+$/.test(e.id)&&!ids.has(e.id)&&date(e.created)&&(e.archived===null||date(e.archived)),'Entrada de biblioteca inválida o duplicada');ids.add(e.id);checkState(e.state,true)}
   need(r.activeProgramId===null||r.entries.some(e=>e.id===r.activeProgramId&&e.archived===null),'Programa activo inválido o archivado');return r
  }
- function migrate(s){s=normalize(clone(s));const p=prefs(s),r={format,schemaVersion:1,version:3,preferences:p,activeProgramId:null,entries:[],workspace:split(s.program?blank():s)};
+ function migrate(s){s=normalize(clone(s));const p={...prefs(s),appearance:{...theme.defaults}},r={format,schemaVersion:1,version:3,preferences:p,activeProgramId:null,entries:[],workspace:split(s.program?blank():s)};
   if(s.program){const id=newId(r);r.entries.push({id,created:new Date().toISOString(),archived:null,state:split(s)});r.activeProgramId=id}
   validate(r);need(PB.eq(portable(active(r)),portable(s)),'La migración alteró el estado original');return r
  }
  function active(r){return join(r.activeProgramId===null?r.workspace:r.entries.find(e=>e.id===r.activeProgramId).state,r.preferences)}
  function pack(root,s){
   const r=clone(root);normalize(s);const prev=active(r);need(PB.eq(prev.program,s.program),'No se puede sustituir la definición activa durante el guardado');
-  r.preferences=prefs(s);const x=split(s);if(r.activeProgramId===null)r.workspace=x;else r.entries.find(e=>e.id===r.activeProgramId).state=x;
+  r.preferences={...r.preferences,...prefs(s)};const x=split(s);if(r.activeProgramId===null)r.workspace=x;else r.entries.find(e=>e.id===r.activeProgramId).state=x;
   return r
  }
  function prepare(raw){need(typeof raw==='string','Respaldo inválido');const x=JSON.parse(raw.replace(/^\uFEFF/,''));if(x?.format===format||x?.version===3){validate(x);const r=clone(x);delete r.legacyBaseline;return r}return migrate(normalize(PB.migrate(x)))}
  function exportRoot(r){const x=clone(r);delete x.legacyBaseline;return x}
- function oldExport(r){validate(r);need(r.entries.length<=1&&!r.entries.some(e=>e.archived!==null)&&(!r.entries.length||r.activeProgramId===r.entries[0].id),'V1 no conserva toda la biblioteca');if(r.entries.length)need(PB.eq(r.workspace,split(blank())),'V1 no conserva los datos fuera del programa activo');return v1Export(active(r))}
+ function oldExport(r){validate(r);need(PB.eq(r.preferences.appearance,theme.defaults),'V1 no conserva la apariencia personalizada; exporta la biblioteca completa');need(r.entries.length<=1&&!r.entries.some(e=>e.archived!==null)&&(!r.entries.length||r.activeProgramId===r.entries[0].id),'V1 no conserva toda la biblioteca');if(r.entries.length)need(PB.eq(r.workspace,split(blank())),'V1 no conserva los datos fuera del programa activo');return v1Export(active(r))}
  function add(root,c){
   const r=clone(root);need(r.entries.length<100,'Biblioteca llena: máximo 100 programas');
   const s=r.entries.length===0?join(r.workspace,r.preferences):join(split(blank()),r.preferences);
@@ -494,7 +514,8 @@ function createLibraryAPI(PB,normalize,portable,v1Export,programs){
   function save(next){current(next);write(pack(root,next));state=next;return true}
   function transition(next,op,id){current(next);const packed=pack(root,next),r=op(packed,id);write(r);state=active(root);return state}
   function replace(next){const r=next?.format===format?clone(next):migrate(next);validate(r);snapshot();write(r);state=active(root);return state}
-  return {get state(){return state},check,save,replace,add:(s,c)=>transition(s,add,c),choose:(s,id)=>transition(s,choose,id),archive:(s,id)=>transition(s,archive,id),restore:(s,id)=>transition(s,restore,id),list:()=>list(root),export:s=>{current(s);check();return exportRoot(pack(root,s))},exportV1:s=>{current(s);check();return oldExport(pack(root,s))},activeId:()=>root.activeProgramId}
+  function setAppearance(next,a){current(next);const r=pack(root,next);r.preferences.appearance=theme.validate(a);write(r);return {...r.preferences.appearance}}
+  return {get state(){return state},check,save,replace,appearance:()=>({...root.preferences.appearance}),setAppearance,add:(s,c)=>transition(s,add,c),choose:(s,id)=>transition(s,choose,id),archive:(s,id)=>transition(s,archive,id),restore:(s,id)=>transition(s,restore,id),list:()=>list(root),export:s=>{current(s);check();return exportRoot(pack(root,s))},exportV1:s=>{current(s);check();return oldExport(pack(root,s))},activeId:()=>root.activeProgramId}
  }
  return {format,validate,migrate,prepare,active,add,choose,archive,restore,list,open,exportRoot,oldExport};
 }
@@ -553,7 +574,7 @@ function createSessionAPI(PB){
   }
   function markLog(s,key){if(!own(s.v2.loadTypes,key))s.v2.loadTypes[key]='unknown'}
   function portable(s){const x=clone(s);delete x.v2.legacyBaseline;return x}
-  const library=createLibraryAPI(PB,normalize,portable,v1Export,programs);
+  const theme=createThemeAPI(),library=createLibraryAPI(PB,normalize,portable,v1Export,programs,theme);
   const open=library.open;
   function prepare(raw){return normalize(PB.prepareRestore(raw))}
   function v1Export(s){
@@ -567,7 +588,7 @@ function createSessionAPI(PB){
     need(training.empty(s),'V1 no puede conservar las adaptaciones o correcciones');
     const x=clone(s);delete x.v2;x.version=1;PB.validate(x);return x;
   }
-  return {open,normalize,changeVariant,changeCount,records,markLog,portable,prepare,v1Export,training,loads,coach,recovery,stats,programs,library};
+  return {open,normalize,changeVariant,changeCount,records,markLog,portable,prepare,v1Export,training,loads,coach,recovery,stats,programs,library,theme};
 }
 const PBSession=createSessionAPI(typeof PBStorage!=='undefined'?PBStorage:require('./storage.js'));
 if(typeof module!=='undefined'&&module.exports)module.exports=PBSession;
