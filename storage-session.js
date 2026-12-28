@@ -1,9 +1,55 @@
 'use strict';
+function trainingAPI(slot){
+  const need=(ok,msg)=>{if(!ok)throw Error(msg)},obj=x=>x&&typeof x==='object'&&!Array.isArray(x),clean=x=>typeof x==='string'&&x.trim().length>0&&x.trim().length<=100,canon=x=>x.trim().toLowerCase().replace(/\s+/g,' ');
+  const exists=(s,id)=>s.program?.sessions.some(x=>x.id===id);
+  const valid=(k,v)=>k==='sets'&&Number.isInteger(v)&&v>=0&&v<=20||k==='reps'&&Number.isInteger(v)&&v>=1&&v<=100||k==='rpe'&&Number.isFinite(v)&&v>=1&&v<=10||k==='weight'&&Number.isFinite(v)&&v>=0;
+  function normalize(s){
+    if(!Object.hasOwn(s.v2,'training'))s.v2.training={sessions:[],custom:[],corrections:[]};
+    const t=s.v2.training;need(obj(t)&&Array.isArray(t.sessions)&&Array.isArray(t.custom)&&Array.isArray(t.corrections),'Configuración de entrenamiento inválida');
+    const ids=new Set(),keys=new Set();
+    for(const p of t.sessions){
+      need(obj(p)&&exists(s,p.id)&&!ids.has(p.id)&&typeof p.enabled==='boolean'&&Array.isArray(p.targets),'Sesión adaptada inválida');ids.add(p.id);
+      const indices=new Set();
+      for(const x of p.targets){
+        need(obj(x)&&Number.isInteger(x.i)&&slot(s,p.id,x.i)&&!indices.has(x.i)&&obj(x.target)&&Array.isArray(x.omitted),'Objetivo inválido');indices.add(x.i);
+        for(const [k,v] of Object.entries(x.target))need(valid(k,v),'Valor de objetivo inválido');
+        need(new Set(x.omitted).size===x.omitted.length&&x.omitted.every(j=>Number.isInteger(j)&&j>=0&&j<20),'Omisiones inválidas');
+      }
+    }
+    for(const a of t.custom){need(obj(a)&&Number.isInteger(a.i)&&slot(s,a.id,a.i)&&Array.isArray(a.names)&&a.names.every(clean),'Alternativas inválidas');const k=JSON.stringify([a.id,a.i]);need(!keys.has(k)&&new Set(a.names.map(canon)).size===a.names.length,'Alternativas duplicadas');keys.add(k)}
+    for(const c of t.corrections)need(obj(c)&&Number.isInteger(c.i)&&slot(s,c.id,c.i)&&clean(c.from)&&clean(c.to)&&typeof c.date==='string'&&Number.isFinite(Date.parse(c.date)),'Corrección inválida');
+    return s;
+  }
+  function config(s,id,create=false){let p=s.v2.training.sessions.find(x=>x.id===id);if(!p&&create){need(exists(s,id),'Sesión inexistente');p={id,enabled:false,targets:[]};s.v2.training.sessions.push(p)}return p}
+  function entry(s,id,i,create=false){const p=config(s,id,create);let x=p?.targets.find(y=>y.i===i);if(!x&&create){need(slot(s,id,i),'Ejercicio inexistente');x={i,target:{},omitted:[]};p.targets.push(x)}return x}
+  const enabled=(s,id)=>config(s,id)?.enabled===true;
+  function setEnabled(s,id,v){need(typeof v==='boolean','Modo inválido');config(s,id,true).enabled=v}
+  function setTarget(s,id,i,k,v){need(enabled(s,id)&&slot(s,id,i),'Activa la readaptación');need(['sets','reps','rpe','weight'].includes(k)&&(v===null||valid(k,v)),'Objetivo fuera de rango');const x=entry(s,id,i,true);if(v===null)delete x.target[k];else x.target[k]=v}
+  const target=(s,id,i)=>enabled(s,id)?entry(s,id,i)?.target||{}:{};
+  const count=(s,id,i)=>target(s,id,i).sets??(s.counts[id+'|'+i]||Number(String(slot(s,id,i).sets).split('-')[0]));
+  const hasLog=(s,id,i,j)=>Object.keys(s.logs[id+'|'+i+'|'+j]||{}).length>0;
+  const omitted=(s,id,i,j)=>enabled(s,id)&&!!entry(s,id,i)?.omitted.includes(j)&&!hasLog(s,id,i,j);
+  function setOmitted(s,id,i,j,v){need(enabled(s,id)&&Number.isInteger(j)&&j>=0&&j<count(s,id,i)&&typeof v==='boolean','Omisión inválida');need(!v||!hasLog(s,id,i,j),'La serie contiene datos y no se puede omitir');const x=entry(s,id,i,true);x.omitted=x.omitted.filter(n=>n!==j);if(v)x.omitted.push(j)}
+  function tally(s,id,i){const planned=count(s,id,i);let done=0,skipped=0;for(let j=0;j<planned;j++){if(omitted(s,id,i,j))skipped++;else if(s.logs[id+'|'+i+'|'+j]?.done)done++}const hidden=Object.keys(s.logs).filter(k=>k.startsWith(id+'|'+i+'|')&&Number(k.slice(k.lastIndexOf('|')+1))>=planned).length;return {planned,done,skipped,required:planned-skipped,hidden}}
+  function options(s,id,i){
+    const e=slot(s,id,i);if(!e)return [];const n=e.name.toUpperCase(),a=[];
+    for(const [re,name] of [[/SQUAT/,'Smith Machine Squat'],[/PAUSE.*DEADLIFT/,'Smith Pause Deadlift'],[/PAUSE.*BENCH PRESS/,'Smith Pause Bench Press'],[/ROW/,'MTS Row'],[/LEG CURL|NORDIC HAM|GLUTE HAM/,'Seated Leg Curl'],[/TRICEPS|SKULL CRUSHER/,'Triceps Press'],[/PULL.UP|CHIN.UP/,'Assisted Pull-Up'],[/CALF/,'Dumbbell Calf Raise on Step'],[/BENCH PRESS/,'Dumbbell Bench Press'],[/FACE PULL/,'Seated Cable Face Pull']])if(re.test(n))a.push(name);
+    const stored=[s.choices[id+'|'+i],...s.v2.archives.filter(x=>x.slot===id+'|'+i).map(x=>x.variant)],custom=s.v2.training.custom.find(x=>x.id===id&&x.i===i)?.names||[];
+    // Keep legacy spellings, but avoid adding suggestions that duplicate them case-insensitively.
+    const original=[...new Set([e.name,...(Array.isArray(e.alternatives)?e.alternatives:[]),...stored,...custom].filter(x=>typeof x==='string'&&x.length))];
+    return [...original,...a.filter(x=>!original.some(y=>canon(x)===canon(y)))];
+  }
+  function add(s,id,i,value){need(slot(s,id,i)&&clean(value),'Nombre de 1 a 100 caracteres');const v=value.trim().replace(/\s+/g,' '),match=options(s,id,i).find(x=>canon(x)===canon(v));if(match)return match;let a=s.v2.training.custom.find(x=>x.id===id&&x.i===i);if(!a){a={id,i,names:[]};s.v2.training.custom.push(a)}a.names.push(v);return v}
+  function correct(s,id,i,to){const e=slot(s,id,i),k=id+'|'+i,from=s.choices[k]||e?.name;need(e&&options(s,id,i).includes(to)&&clean(from)&&clean(to),'Variante inválida');if(from===to)return;need(!s.v2.archives.some(a=>a.slot===k&&a.variant===to),'Destino con historial archivado: no se fusionarán datos');need(Object.keys(s.logs).some(x=>x.startsWith(k+'|')),'No hay series que corregir');s.v2.training.corrections.push({id,i,from,to,date:new Date().toISOString()});s.choices[k]=to}
+  const empty=s=>Object.values(s.v2.training).every(x=>Array.isArray(x)&&x.length===0);
+  return {normalize,enabled,setEnabled,target,setTarget,count,omitted,setOmitted,tally,options,add,correct,empty};
+}
 function createSessionAPI(PB){
   const {V1,V2}=PB,own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),clone=x=>JSON.parse(JSON.stringify(x));
   const need=(ok,msg)=>{if(!ok)throw Error(msg)};
   const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
   const slot=(s,id,i)=>s.program?.sessions.find(x=>x.id===id)?.exercises[i];
+  const training=trainingAPI(slot);
   function normalize(s){
     PB.validate(s); need(s.version===2,'Se requiere V2');
     if(!own(s.v2,'archives'))s.v2.archives=[];
@@ -20,11 +66,11 @@ function createSessionAPI(PB){
       // Reuse the V1/V2 validator for the archived records, without recursion.
       PB.validate({...s,logs:a.logs,v2:{loadTypes:a.loadTypes}});
     }
-    return s;
+    return training.normalize(s);
   }
   function changeVariant(s,id,i,variant){
     normalize(s);const e=slot(s,id,i),k=id+'|'+i;
-    need(e&&[e.name,...(e.alternatives||[])].includes(variant),'Alternativa no disponible');
+    need(e&&training.options(s,id,i).includes(variant),'Alternativa no disponible');
     const old=s.choices[k]||e.name;if(old===variant)return;
     const logs={},loadTypes={};
     for(const key of Object.keys(s.logs).filter(x=>x.startsWith(k+'|'))){
@@ -84,10 +130,11 @@ function createSessionAPI(PB){
   function v1Export(s){
     normalize(s);need(s.v2.archives.length===0,'Hay variantes archivadas. V1 no puede representarlas; conserva el respaldo V2 y no reviertas todavía.');
     need(Object.values(s.v2.loadTypes).every(x=>x==='unknown'),'V1 no conserva los tipos de carga confirmados');
-    need(Object.keys(s.v2).every(k=>['archives','loadTypes','legacyBaseline'].includes(k)),'V1 no representa todos los metadatos nuevos');
+    need(Object.keys(s.v2).every(k=>['archives','loadTypes','legacyBaseline','training'].includes(k)),'V1 no representa todos los metadatos nuevos');
+    need(training.empty(s),'V1 no puede conservar las adaptaciones o correcciones');
     const x=clone(s);delete x.v2;x.version=1;PB.validate(x);return x;
   }
-  return {open,normalize,changeVariant,changeCount,records,markLog,portable,prepare,v1Export};
+  return {open,normalize,changeVariant,changeCount,records,markLog,portable,prepare,v1Export,training};
 }
 const PBSession=createSessionAPI(typeof PBStorage!=='undefined'?PBStorage:require('./storage.js'));
 if(typeof module!=='undefined'&&module.exports)module.exports=PBSession;

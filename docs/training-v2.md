@@ -1,0 +1,6 @@
+# Etapa 3: readaptación y alternativas
+- Modo desactivado por defecto y por sesión. Objetivos manuales de series, repeticiones, RPE y carga (lb internos). La rutina y los registros originales se conservan. No se infieren pesos o 1RM; se suprime la sugerencia porcentual al activar.
+- Reducir series oculta registros, no los elimina. Solo se pueden omitir series sin datos; se excluyen de pendientes. Si toda la sesión queda sin series requeridas se pide confirmación. Desactivar guarda los ajustes para reactivación.
+- Alternativas sugeridas por nombre y nuevas alternativas locales por tarjeta. No se alteran prescripciones ni se fusionan ortografías históricas. Cambiar variante archiva; corregir identificación requiere confirmación y registra auditoría local, conserva valores, claves y fechas, rechaza colisiones.
+- V2 guarda configuración. V1 exportable solo sin datos incompatibles. No se reclasifica el historial automáticamente.
+- node tests/training.test.cjs; node tests/session.test.cjs; node tests/storage.test.cjs. DOM simulado, falta Safari real y carreras simultáneas. Catálogo orientativo, no equivalencia biomecánica. Cargas manuales sin tipo confirmado; falta sistema de cargas y traducciones.
