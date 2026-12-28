@@ -93,12 +93,119 @@ function createLoadAPI(){
  const empty=s=>s.v2.equipment.smithBarLb===25&&!s.v2.equipment.profiles.length&&!Object.keys(s.v2.loadDetails).length;
  return {modes,normalize,setSmith,profile,setProfile,confirm,applyNew,describe,plates,comparable,empty};
 }
+function createCoachAPI(slot,training,loads,records){
+  const need=(ok,msg)=>{if(!ok)throw Error(msg)},obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x),num=x=>Number.isFinite(x)&&x>=0,copy=x=>JSON.parse(JSON.stringify(x)),date=x=>typeof x==='string'&&Number.isFinite(Date.parse(x));
+  const modes=['bar_total','plates_side','dumbbell_each','machine_arm','machine_selected'];
+  const actualValid=(k,v)=>k==='weight'&&num(v)||k==='reps'&&Number.isInteger(v)&&v>=0&&v<=1000||k==='rpe'&&Number.isFinite(v)&&v>=1&&v<=10||k==='done'&&typeof v==='boolean'||k==='date'&&date(v);
+  function validateContext(c){need(obj(c)&&loads.comparable(c,c),'Perfil de carga inválido');return c}
+  function normalize(s){
+    if(!Object.hasOwn(s.v2,'coach'))s.v2.coach={plans:[]};
+    const c=s.v2.coach;need(obj(c)&&Array.isArray(c.plans),'Planes de calentamiento inválidos');
+    for(const p of c.plans){
+      need(obj(p)&&typeof p.sessionId==='string'&&Number.isInteger(p.exerciseIndex)&&slot(s,p.sessionId,p.exerciseIndex)&&typeof p.variant==='string'&&p.variant.length>0&&date(p.created)&&num(p.target)&&Number.isFinite(p.increment)&&p.increment>0&&['manual','hold','reduce','increase'].includes(p.source)&&Array.isArray(p.warmups)&&p.warmups.length<=20,'Plan inválido');
+      validateContext(p.context);
+      for(const w of p.warmups){
+        need(obj(w)&&(w.weight===null||num(w.weight))&&Number.isInteger(w.reps)&&w.reps>=1&&w.reps<=100&&Number.isInteger(w.rest)&&w.rest>=0&&w.rest<=3600&&obj(w.actual),'Calentamiento inválido');
+        for(const [k,v] of Object.entries(w.actual))need(actualValid(k,v),'Dato de calentamiento inválido');
+        if(w.actual.done)need(num(w.actual.weight)&&Number.isInteger(w.actual.reps)&&date(w.actual.date),'Calentamiento completado sin datos');
+      }
+    }
+    return s;
+  }
+  function variant(s,id,i){return s.choices[id+'|'+i]||slot(s,id,i)?.name}
+  function plans(s,id,i){return s.v2.coach.plans.map((p,index)=>({p,index})).filter(x=>x.p.sessionId===id&&x.p.exerciseIndex===i)}
+  function current(s,id,i){const v=variant(s,id,i),c=loads.profile(s,v);return plans(s,id,i).filter(x=>x.p.variant===v&&loads.comparable(x.p.context,c)).at(-1)}
+  function range(value){
+    const m=String(value??'').trim().match(/^(\d+(?:\.\d+)?)\s*(?:[-–]\s*(\d+(?:\.\d+)?))?$/);
+    if(!m)return null;const a=Number(m[1]),b=Number(m[2]??m[1]);return a>0&&b>=a?{min:a,max:b}:null;
+  }
+  function usable(c,w){return c&&modes.includes(c.mode)&&num(w)&&(c.mode!=='bar_total'||num(c.barLb)&&w>=c.barLb)&&(!['dumbbell_each','machine_arm'].includes(c.mode)||[1,2].includes(c.units))}
+  function recommendation(s,id,i,increment,policy={}){
+    const fail=reason=>({kind:'manual',weight:null,reason});
+    const e=slot(s,id,i),v=variant(s,id,i),c=loads.profile(s,v);
+    if(!e||!c||!Number.isFinite(increment)||increment<=0)return fail('Configura un perfil de equipo y un incremento válido.');
+    if(!modes.includes(c.mode))return fail('Asistencia y lastre requieren decisión manual.');
+    if(s.done[id])return fail('Sesión ya finalizada: consulta o ajusta manualmente.');
+    if(policy.noRecommendation)return fail('Sesión de prueba o prescripción especial: sin recomendación automática.');
+    const sessions=s.program.sessions,at=sessions.findIndex(x=>x.id===id),prior=new Set(sessions.slice(0,at).map(x=>x.id));
+    const now=Number.isFinite(policy.now)?policy.now:Date.now();
+    const rows=records(s).filter(r=>r.variant===v&&prior.has(r.session.id));
+    if(!rows.length)return fail('Todavía no hay registros anteriores de esta variante.');
+    // Never bypass a more recent, incompatible or incomplete exposure.
+    const by=new Map();
+    for(const r of rows){if(!by.has(r.session.id))by.set(r.session.id,[]);by.get(r.session.id).push(r)}
+    const ordered=[...by].sort((a,b)=>sessions.findIndex(x=>x.id===b[0])-sessions.findIndex(x=>x.id===a[0]));
+    const [source,history]=ordered[0],stamp=s.done[source];
+    if(!date(stamp)||Date.parse(stamp)>now)return fail('La última sesión anterior no está finalizada o tiene fecha inválida.');
+    if(history.some(r=>!r.log.done||!date(r.log.date)||Date.parse(r.log.date)>now||!usable(c,r.log.weight)||!loads.comparable(c,r.loadContext)))return fail('La última exposición tiene datos incompletos o equipo/tipo de carga no comparable.');
+    const weights=history.map(r=>r.log.weight),w=Math.min(...weights),same=weights.every(x=>Math.abs(x-w)<1e-7);
+    if(!usable(c,w)||w<=0&&c.mode!=='plates_side')return fail('Carga anterior no utilizable.');
+    const t=training.target(s,id,i),reps=range(t.reps??e.reps),rpe=range(t.rpe??e.rpe);
+    const adaptation=training.enabled(s,id),complete=history.every(r=>Number.isInteger(r.log.reps)&&r.log.reps>0&&Number.isFinite(r.log.rpe)&&r.log.rpe>=1&&r.log.rpe<=10);
+    const hold=reason=>({kind:'hold',weight:w,reason,source,sets:history.length});
+    if(!complete||!reps||!rpe||rpe.max>10||reps.max>100||!Number.isInteger(reps.min)||!Number.isInteger(reps.max))return hold('Faltan objetivos numéricos o RPE/repeticiones reales: mantener como referencia, sin aumento.');
+    const missed=history.some(r=>r.log.reps<reps.min||r.log.rpe>Math.min(rpe.max,8));
+    // For bar total use a full increment; for per-side use the raw input increment.
+    // Cap changes by nominal weight where defined, and also by raw weight otherwise.
+    const baseline=loads.describe(w,c).nominal??w,delta=c.mode==='plates_side'?2*increment:['dumbbell_each','machine_arm'].includes(c.mode)?increment*c.units:increment;
+    const lower=w-increment,upper=w+increment;
+    if(missed){
+      if(usable(c,lower)&&delta<=baseline*.10+1e-8)return {kind:'reduce',weight:lower,source,sets:history.length,reason:'RPE alto o repeticiones por debajo del objetivo. Considera bajar un incremento.'};
+      return fail('RPE alto o repeticiones insuficientes. Reduce manualmente; el incremento configurado no permite un ajuste pequeño.');
+    }
+    if(adaptation||policy.noIncrease||e.deload===true||e.percent&&String(e.percent).trim().toUpperCase()!=='N/A'&&String(e.percent).trim()!=='—')return hold('Readaptación, descarga o prescripción porcentual: no se propone aumentar.');
+    if(!same||history.length<2||history.length<training.count(s,id,i)||history.some(r=>r.log.reps<reps.max||r.log.rpe>Math.min(rpe.min-1,7)))return hold('No hay margen suficiente en todas las series para proponer un aumento.');
+    if(!usable(c,upper)||delta>baseline*.05+1e-8)return hold('El incremento configurado supera el límite conservador del 5%.');
+    return {kind:'increase',weight:upper,source,sets:history.length,reason:'Todas las series comparables alcanzaron las repeticiones altas con margen de RPE. Aumento opcional de un incremento (máximo 5%).'};
+  }
+  function ramp(target,c,increment,n){
+    need(num(target)&&Number.isFinite(increment)&&increment>0&&Number.isInteger(n)&&n>=0&&n<=5,'Objetivo o número de calentamientos inválido');
+    validateContext(c);if(!n||!usable(c,target))return [];
+    if(target===0)return [];
+    const bar=c.mode==='bar_total'?c.barLb:c.mode==='plates_side'?c.barLb:0;
+    const total=c.mode==='plates_side'?bar+2*target:target;
+    const fractions=n===1?[.65]:n===2?[.45,.75]:n===3?[.4,.6,.8]:n===4?[.35,.5,.65,.8]:[.3,.45,.6,.7,.8];
+    const result=[];for(let j=0;j<n;j++){
+      let raw=c.mode==='plates_side'?Math.max(0,(total*fractions[j]-bar)/2):c.mode==='bar_total'?bar+Math.max(0,total*fractions[j]-bar):total*fractions[j];
+      const floor=c.mode==='bar_total'?bar:0;
+      raw=floor+Math.floor((raw-floor+1e-9)/increment)*increment;
+      if(raw>=target-1e-8||raw<0||raw===0&&!['plates_side','bar_total'].includes(c.mode)||result.some(x=>Math.abs(x.weight-raw)<1e-8))continue;
+      result.push({weight:raw,reps:j===0?8:j===n-1?3:5,rest:j===0?60:j===n-1?120:90,actual:{}});
+    }
+    return result;
+  }
+  function create(s,id,i,target,increment,n,rec){
+    const v=variant(s,id,i),c=loads.profile(s,v);need(slot(s,id,i)&&c,'Configura el equipo primero');validateContext(c);
+    need(num(target)&&Number.isFinite(increment)&&increment>0&&Number.isInteger(n)&&n>=0&&n<=5,'Objetivo inválido');
+    need(c.mode!=='bar_total'||num(c.barLb)&&target>=c.barLb,'Confirma la barra y un total válido');
+    const source=rec&&rec.weight===target&&['hold','reduce','increase'].includes(rec.kind)?rec.kind:'manual';
+    const p={sessionId:id,exerciseIndex:i,variant:v,context:copy(c),created:new Date().toISOString(),target,increment,source,warmups:ramp(target,c,increment,n)};
+    // Append-only plans preserve previous warmups when a user regenerates or changes equipment.
+    s.v2.coach.plans.push(p);return s.v2.coach.plans.length-1;
+  }
+  function addWarmup(s,index){
+    const p=s.v2.coach.plans[index];need(p&&p.warmups.length<20,'Máximo de calentamientos alcanzado');p.warmups.push({weight:null,reps:5,rest:60,actual:{}});return p.warmups.length-1;
+  }
+  function editPlan(s,index,j,k,v){
+    const p=s.v2.coach.plans[index],w=p?.warmups[j];need(w&&['weight','reps','rest'].includes(k),'Calentamiento inexistente');need(!Object.keys(w.actual).length,'El calentamiento ya tiene datos reales; crea un plan nuevo para cambiar la prescripción.');
+    need(k==='weight'&&(v===null||num(v)&&v<p.target&&(p.context.mode!=='bar_total'||v>=p.context.barLb))||k==='reps'&&Number.isInteger(v)&&v>=1&&v<=100||k==='rest'&&Number.isInteger(v)&&v>=0&&v<=3600,'Objetivo de calentamiento inválido (peso inferior al de trabajo)');w[k]=v;
+  }
+  function actual(s,index,j,k,v){
+    const w=s.v2.coach.plans[index]?.warmups[j];need(w&&['weight','reps','rpe','done'].includes(k),'Serie de calentamiento inexistente');const next={...w.actual};
+    if(v===null){need(k!=='done','Estado inválido');delete next[k]}else{need(actualValid(k,v),'Dato real inválido');next[k]=v}
+    if(k==='done'&&v)next.date=next.date||new Date().toISOString();
+    if(next.done)need(num(next.weight)&&Number.isInteger(next.reps)&&date(next.date),'Registra peso y repeticiones reales antes de marcar completada.');
+    w.actual=next;
+  }
+  const empty=s=>s.v2.coach.plans.length===0;
+  return {normalize,plans,current,recommendation,ramp,create,addWarmup,editPlan,actual,empty};
+}
 function createSessionAPI(PB){
   const {V1,V2}=PB,own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),clone=x=>JSON.parse(JSON.stringify(x));
   const need=(ok,msg)=>{if(!ok)throw Error(msg)};
   const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
   const slot=(s,id,i)=>s.program?.sessions.find(x=>x.id===id)?.exercises[i];
-  const training=trainingAPI(slot),loads=createLoadAPI();
+  const training=trainingAPI(slot),loads=createLoadAPI(),coach=createCoachAPI(slot,training,loads,records);
   function normalize(s){
     PB.validate(s); need(s.version===2,'Se requiere V2');
     if(!own(s.v2,'archives'))s.v2.archives=[];
@@ -115,7 +222,7 @@ function createSessionAPI(PB){
       // Reuse the V1/V2 validator for the archived records, without recursion.
       PB.validate({...s,logs:a.logs,v2:{loadTypes:a.loadTypes}});
     }
-    return loads.normalize(training.normalize(s));
+    return coach.normalize(loads.normalize(training.normalize(s)));
   }
   function changeVariant(s,id,i,variant){
     normalize(s);const e=slot(s,id,i),k=id+'|'+i;
@@ -179,12 +286,13 @@ function createSessionAPI(PB){
   function v1Export(s){
     normalize(s);need(s.v2.archives.length===0,'Hay variantes archivadas. V1 no puede representarlas; conserva el respaldo V2 y no reviertas todavía.');
     need(Object.values(s.v2.loadTypes).every(x=>x==='unknown'),'V1 no conserva los tipos de carga confirmados');
-    need(Object.keys(s.v2).every(k=>['archives','loadTypes','legacyBaseline','training','equipment','loadDetails'].includes(k)),'V1 no representa todos los metadatos nuevos');
+    need(Object.keys(s.v2).every(k=>['archives','loadTypes','legacyBaseline','training','equipment','loadDetails','coach'].includes(k)),'V1 no representa todos los metadatos nuevos');
+    need(coach.empty(s),'V1 no conserva los calentamientos o planes aceptados');
     need(loads.empty(s),'V1 no conserva los perfiles o detalles de carga');
     need(training.empty(s),'V1 no puede conservar las adaptaciones o correcciones');
     const x=clone(s);delete x.v2;x.version=1;PB.validate(x);return x;
   }
-  return {open,normalize,changeVariant,changeCount,records,markLog,portable,prepare,v1Export,training,loads};
+  return {open,normalize,changeVariant,changeCount,records,markLog,portable,prepare,v1Export,training,loads,coach};
 }
 const PBSession=createSessionAPI(typeof PBStorage!=='undefined'?PBStorage:require('./storage.js'));
 if(typeof module!=='undefined'&&module.exports)module.exports=PBSession;
