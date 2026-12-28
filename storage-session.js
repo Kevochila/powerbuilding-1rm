@@ -502,7 +502,7 @@ function createLibraryAPI(PB,normalize,portable,v1Export,programs,theme){
   const legacy=storage.getItem(V1),existing=storage.getItem(V2);let expected=existing,root;
   function check(){need(storage.getItem(V1)===legacy&&storage.getItem(V2)===expected,'Otra instancia modificó los datos. No se sobrescribieron los cambios.')}
   function snapshot(){if(expected===null)return null;check();const key='powerbuilding-1rm-v2-recovery-'+new Date().toISOString()+'-'+Math.random().toString(36).slice(2);need(storage.getItem(key)===null,'Colisión de respaldo');storage.setItem(key,expected);need(storage.getItem(key)===expected,'No se pudo verificar la copia anterior');check();return key}
-  function write(r){check();validate(r);r.legacyBaseline=legacy;const raw=JSON.stringify(r);storage.setItem(V2,raw);need(storage.getItem(V2)===raw&&storage.getItem(V1)===legacy,'No se pudo verificar el guardado');expected=raw;root=r}
+  function write(r){check();validate(r);r.legacyBaseline=legacy;const raw=JSON.stringify(r);check();storage.setItem(V2,raw);need(storage.getItem(V2)===raw&&storage.getItem(V1)===legacy,'No se pudo verificar el guardado');expected=raw;root=r}
   if(existing===null){const old=legacy===null?PB.fresh():JSON.parse(legacy);need(old.version===1,'Clave V1 incompatible');write(migrate(PB.migrate(old)))}
   else{
    const x=JSON.parse(existing);
@@ -515,7 +515,7 @@ function createLibraryAPI(PB,normalize,portable,v1Export,programs,theme){
   function transition(next,op,id){current(next);const packed=pack(root,next),r=op(packed,id);write(r);state=active(root);return state}
   function replace(next){const r=next?.format===format?clone(next):migrate(next);validate(r);snapshot();write(r);state=active(root);return state}
   function setAppearance(next,a){current(next);const r=pack(root,next);r.preferences.appearance=theme.validate(a);write(r);return {...r.preferences.appearance}}
-  return {get state(){return state},check,save,replace,appearance:()=>({...root.preferences.appearance}),setAppearance,add:(s,c)=>transition(s,add,c),choose:(s,id)=>transition(s,choose,id),archive:(s,id)=>transition(s,archive,id),restore:(s,id)=>transition(s,restore,id),list:()=>list(root),export:s=>{current(s);check();return exportRoot(pack(root,s))},exportV1:s=>{current(s);check();return oldExport(pack(root,s))},activeId:()=>root.activeProgramId}
+  return {get state(){return state},check,save,replace,appearance:()=>({...root.preferences.appearance}),setAppearance,add:(s,c)=>transition(s,add,c),choose:(s,id)=>transition(s,choose,id),archive:(s,id)=>transition(s,archive,id),restore:(s,id)=>transition(s,restore,id),list:()=>list(root),exportDraft:s=>{current(s);const r=pack(root,s);validate(r);return exportRoot(r)},export:s=>{current(s);check();return exportRoot(pack(root,s))},exportV1:s=>{current(s);check();return oldExport(pack(root,s))},activeId:()=>root.activeProgramId}
  }
  return {format,validate,migrate,prepare,active,add,choose,archive,restore,list,open,exportRoot,oldExport};
 }
@@ -561,10 +561,11 @@ function createSessionAPI(PB){
     s.counts[id+'|'+i]=n; // Never delete hidden series.
   }
   function records(s){
-    const result=[];
+    const result=[],bySlot=new Map();
+    for(const pair of Object.entries(s.logs)){const k=pair[0].slice(0,pair[0].lastIndexOf('|'));if(!bySlot.has(k))bySlot.set(k,[]);bySlot.get(k).push(pair)}
     for(const x of s.program?.sessions||[])x.exercises.forEach((e,i)=>{
       const k=x.id+'|'+i,active=s.choices[k]||e.name;
-      for(const [key,log] of Object.entries(s.logs))if(key.startsWith(k+'|'))result.push({key,session:x,variant:active,log,loadType:s.v2.loadTypes[key],loadContext:s.v2.loadDetails[key]});
+      for(const [key,log] of bySlot.get(k)||[])result.push({key,session:x,variant:active,log,loadType:s.v2.loadTypes[key],loadContext:s.v2.loadDetails[key]});
     });
     for(const a of s.v2.archives){
       const id=a.slot.slice(0,a.slot.lastIndexOf('|')),x=s.program.sessions.find(y=>y.id===id);
