@@ -490,10 +490,11 @@ function createLibraryAPI(PB,normalize,portable,v1Export,programs){
    else{need(x.version===2&&obj(x.v2)&&own(x.v2,'legacyBaseline')&&x.v2.legacyBaseline===legacy,'V1 cambió o falta su referencia; conserva ambas copias');const r=migrate(x);snapshot();write(r)}
   }
   let state=active(root);
-  function save(next){write(pack(root,next));state=next;return true}
-  function transition(next,op,id){const packed=pack(root,next),r=op(packed,id);write(r);state=active(root);return state}
+  function current(next){need(next===state,'El contexto del programa cambió; vuelve a abrir la sesión actual')}
+  function save(next){current(next);write(pack(root,next));state=next;return true}
+  function transition(next,op,id){current(next);const packed=pack(root,next),r=op(packed,id);write(r);state=active(root);return state}
   function replace(next){const r=next?.format===format?clone(next):migrate(next);validate(r);snapshot();write(r);state=active(root);return state}
-  return {get state(){return state},check,save,replace,add:(s,c)=>transition(s,add,c),choose:(s,id)=>transition(s,choose,id),archive:(s,id)=>transition(s,archive,id),restore:(s,id)=>transition(s,restore,id),list:()=>list(root),export:s=>exportRoot(pack(root,s)),exportV1:s=>oldExport(pack(root,s)),activeId:()=>root.activeProgramId}
+  return {get state(){return state},check,save,replace,add:(s,c)=>transition(s,add,c),choose:(s,id)=>transition(s,choose,id),archive:(s,id)=>transition(s,archive,id),restore:(s,id)=>transition(s,restore,id),list:()=>list(root),export:s=>{current(s);check();return exportRoot(pack(root,s))},exportV1:s=>{current(s);check();return oldExport(pack(root,s))},activeId:()=>root.activeProgramId}
  }
  return {format,validate,migrate,prepare,active,add,choose,archive,restore,list,open,exportRoot,oldExport};
 }
