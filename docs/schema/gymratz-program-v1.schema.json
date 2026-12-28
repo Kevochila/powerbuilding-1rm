@@ -1,0 +1,770 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GymratZ program v1",
+  "type": "object",
+  "properties": {
+    "format": {
+      "enum": [
+        "gymratz.program"
+      ]
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "program": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "pattern": "\\S"
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S"
+        },
+        "objective": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S"
+        },
+        "weeks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "pattern": "\\S"
+              },
+              "kind": {
+                "enum": [
+                  "normal",
+                  "deload"
+                ]
+              },
+              "sessions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "pattern": "\\S"
+                    },
+                    "optional": {
+                      "type": "boolean"
+                    },
+                    "kind": {
+                      "enum": [
+                        "normal",
+                        "deload",
+                        "test"
+                      ]
+                    },
+                    "division": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "pattern": "\\S"
+                    },
+                    "notes": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000,
+                      "pattern": "\\S"
+                    },
+                    "blocks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+                          },
+                          "kind": {
+                            "enum": [
+                              "single",
+                              "superset",
+                              "circuit"
+                            ]
+                          },
+                          "rounds": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 20
+                          },
+                          "restAfterRoundSeconds": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 3600
+                          },
+                          "notes": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2000,
+                            "pattern": "\\S"
+                          },
+                          "exercises": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+                                },
+                                "name": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 100,
+                                  "pattern": "\\S"
+                                },
+                                "prescription": {
+                                  "type": "object",
+                                  "properties": {
+                                    "sets": {
+                                      "oneOf": [
+                                        {
+                                          "type": "integer",
+                                          "minimum": 1,
+                                          "maximum": 20
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "min": {
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 20
+                                            },
+                                            "max": {
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 20
+                                            }
+                                          },
+                                          "required": [
+                                            "min",
+                                            "max"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      ]
+                                    },
+                                    "reps": {
+                                      "oneOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "value": {
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 1000
+                                            }
+                                          },
+                                          "required": [
+                                            "value"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "min": {
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 1000
+                                            },
+                                            "max": {
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 1000
+                                            }
+                                          },
+                                          "required": [
+                                            "min",
+                                            "max"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      ]
+                                    },
+                                    "durationSeconds": {
+                                      "oneOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "value": {
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 3600
+                                            }
+                                          },
+                                          "required": [
+                                            "value"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "min": {
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 3600
+                                            },
+                                            "max": {
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 3600
+                                            }
+                                          },
+                                          "required": [
+                                            "min",
+                                            "max"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      ]
+                                    },
+                                    "effort": {
+                                      "oneOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "kind": {
+                                              "enum": [
+                                                "rpe"
+                                              ]
+                                            },
+                                            "value": {
+                                              "type": "number",
+                                              "minimum": 1,
+                                              "maximum": 10
+                                            }
+                                          },
+                                          "required": [
+                                            "kind",
+                                            "value"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "kind": {
+                                              "enum": [
+                                                "rpe"
+                                              ]
+                                            },
+                                            "min": {
+                                              "type": "number",
+                                              "minimum": 1,
+                                              "maximum": 10
+                                            },
+                                            "max": {
+                                              "type": "number",
+                                              "minimum": 1,
+                                              "maximum": 10
+                                            }
+                                          },
+                                          "required": [
+                                            "kind",
+                                            "min",
+                                            "max"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "kind": {
+                                              "enum": [
+                                                "rir"
+                                              ]
+                                            },
+                                            "value": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 10
+                                            }
+                                          },
+                                          "required": [
+                                            "kind",
+                                            "value"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "kind": {
+                                              "enum": [
+                                                "rir"
+                                              ]
+                                            },
+                                            "min": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 10
+                                            },
+                                            "max": {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 10
+                                            }
+                                          },
+                                          "required": [
+                                            "kind",
+                                            "min",
+                                            "max"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      ]
+                                    },
+                                    "percent1RM": {
+                                      "oneOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "value": {
+                                              "type": "number",
+                                              "minimum": 1,
+                                              "maximum": 200
+                                            },
+                                            "liftRef": {
+                                              "type": "string",
+                                              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+                                            }
+                                          },
+                                          "required": [
+                                            "value",
+                                            "liftRef"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "min": {
+                                              "type": "number",
+                                              "minimum": 1,
+                                              "maximum": 200
+                                            },
+                                            "max": {
+                                              "type": "number",
+                                              "minimum": 1,
+                                              "maximum": 200
+                                            },
+                                            "liftRef": {
+                                              "type": "string",
+                                              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+                                            }
+                                          },
+                                          "required": [
+                                            "min",
+                                            "max",
+                                            "liftRef"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      ]
+                                    },
+                                    "restSeconds": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 3600
+                                    },
+                                    "warmupSets": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 20
+                                    },
+                                    "setOverrides": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "set": {
+                                            "type": "integer",
+                                            "minimum": 1,
+                                            "maximum": 20
+                                          },
+                                          "reps": {
+                                            "oneOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "value": {
+                                                    "type": "integer",
+                                                    "minimum": 1,
+                                                    "maximum": 1000
+                                                  }
+                                                },
+                                                "required": [
+                                                  "value"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "min": {
+                                                    "type": "integer",
+                                                    "minimum": 1,
+                                                    "maximum": 1000
+                                                  },
+                                                  "max": {
+                                                    "type": "integer",
+                                                    "minimum": 1,
+                                                    "maximum": 1000
+                                                  }
+                                                },
+                                                "required": [
+                                                  "min",
+                                                  "max"
+                                                ],
+                                                "additionalProperties": false
+                                              }
+                                            ]
+                                          },
+                                          "durationSeconds": {
+                                            "oneOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "value": {
+                                                    "type": "integer",
+                                                    "minimum": 1,
+                                                    "maximum": 3600
+                                                  }
+                                                },
+                                                "required": [
+                                                  "value"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "min": {
+                                                    "type": "integer",
+                                                    "minimum": 1,
+                                                    "maximum": 3600
+                                                  },
+                                                  "max": {
+                                                    "type": "integer",
+                                                    "minimum": 1,
+                                                    "maximum": 3600
+                                                  }
+                                                },
+                                                "required": [
+                                                  "min",
+                                                  "max"
+                                                ],
+                                                "additionalProperties": false
+                                              }
+                                            ]
+                                          },
+                                          "effort": {
+                                            "oneOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "kind": {
+                                                    "enum": [
+                                                      "rpe"
+                                                    ]
+                                                  },
+                                                  "value": {
+                                                    "type": "number",
+                                                    "minimum": 1,
+                                                    "maximum": 10
+                                                  }
+                                                },
+                                                "required": [
+                                                  "kind",
+                                                  "value"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "kind": {
+                                                    "enum": [
+                                                      "rpe"
+                                                    ]
+                                                  },
+                                                  "min": {
+                                                    "type": "number",
+                                                    "minimum": 1,
+                                                    "maximum": 10
+                                                  },
+                                                  "max": {
+                                                    "type": "number",
+                                                    "minimum": 1,
+                                                    "maximum": 10
+                                                  }
+                                                },
+                                                "required": [
+                                                  "kind",
+                                                  "min",
+                                                  "max"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "kind": {
+                                                    "enum": [
+                                                      "rir"
+                                                    ]
+                                                  },
+                                                  "value": {
+                                                    "type": "number",
+                                                    "minimum": 0,
+                                                    "maximum": 10
+                                                  }
+                                                },
+                                                "required": [
+                                                  "kind",
+                                                  "value"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "kind": {
+                                                    "enum": [
+                                                      "rir"
+                                                    ]
+                                                  },
+                                                  "min": {
+                                                    "type": "number",
+                                                    "minimum": 0,
+                                                    "maximum": 10
+                                                  },
+                                                  "max": {
+                                                    "type": "number",
+                                                    "minimum": 0,
+                                                    "maximum": 10
+                                                  }
+                                                },
+                                                "required": [
+                                                  "kind",
+                                                  "min",
+                                                  "max"
+                                                ],
+                                                "additionalProperties": false
+                                              }
+                                            ]
+                                          },
+                                          "percent1RM": {
+                                            "oneOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "value": {
+                                                    "type": "number",
+                                                    "minimum": 1,
+                                                    "maximum": 200
+                                                  },
+                                                  "liftRef": {
+                                                    "type": "string",
+                                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "value",
+                                                  "liftRef"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "min": {
+                                                    "type": "number",
+                                                    "minimum": 1,
+                                                    "maximum": 200
+                                                  },
+                                                  "max": {
+                                                    "type": "number",
+                                                    "minimum": 1,
+                                                    "maximum": 200
+                                                  },
+                                                  "liftRef": {
+                                                    "type": "string",
+                                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "min",
+                                                  "max",
+                                                  "liftRef"
+                                                ],
+                                                "additionalProperties": false
+                                              }
+                                            ]
+                                          },
+                                          "restSeconds": {
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 3600
+                                          },
+                                          "notes": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 2000,
+                                            "pattern": "\\S"
+                                          }
+                                        },
+                                        "required": [
+                                          "set"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "minItems": 1,
+                                      "maxItems": 20
+                                    }
+                                  },
+                                  "required": [
+                                    "sets"
+                                  ],
+                                  "additionalProperties": false,
+                                  "oneOf": [
+                                    {
+                                      "required": [
+                                        "reps"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "durationSeconds"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "unilateral": {
+                                  "type": "boolean"
+                                },
+                                "repBasis": {
+                                  "enum": [
+                                    "total",
+                                    "per_side"
+                                  ]
+                                },
+                                "alternatives": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 100,
+                                    "pattern": "\\S"
+                                  },
+                                  "minItems": 0,
+                                  "maxItems": 20
+                                },
+                                "notes": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 4000,
+                                  "pattern": "\\S"
+                                },
+                                "video": {
+                                  "type": "string",
+                                  "minLength": 9,
+                                  "maxLength": 2048,
+                                  "pattern": "^https://"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name",
+                                "prescription"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "minItems": 1,
+                            "maxItems": 40
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "exercises"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "minItems": 1,
+                      "maxItems": 80
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "blocks"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 0,
+                "maxItems": 100
+              }
+            },
+            "required": [
+              "id",
+              "sessions"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "weeks"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "format",
+    "schemaVersion",
+    "program"
+  ],
+  "additionalProperties": false
+}

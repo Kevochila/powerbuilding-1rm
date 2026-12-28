@@ -125,6 +125,7 @@ function createCoachAPI(slot,training,loads,records){
     const e=slot(s,id,i),v=variant(s,id,i),c=loads.profile(s,v);
     if(!e||!c||!Number.isFinite(increment)||increment<=0)return fail('Configura un perfil de equipo y un incremento válido.');
     if(!modes.includes(c.mode))return fail('Asistencia y lastre requieren decisión manual.');
+    if(e.universal&&(e.universal.kind!=='single'||e.universal.measure!=='reps'||e.unilateral||e.universal.prescription.setOverrides||e.universal.prescription.effort?.kind!=='rpe'||v!==e.name||s.program.sessions.find(x=>x.id===id)?.kind==='test'))return fail('Prescripción universal compleja: carga manual, sin conversión automática.');
     if(s.done[id])return fail('Sesión ya finalizada: consulta o ajusta manualmente.');
     if(records(s).some(r=>r.session.id===id&&r.variant===v&&Object.keys(r.log).length))return fail('Ya registraste series efectivas de esta variante en la sesión: ajusta manualmente.');
     if(policy.noRecommendation)return fail(policy.recoveryReason||'Sesión de prueba o prescripción especial: sin recomendación automática.');
@@ -138,6 +139,7 @@ function createCoachAPI(slot,training,loads,records){
     const ordered=[...by].sort((a,b)=>sessions.findIndex(x=>x.id===b[0])-sessions.findIndex(x=>x.id===a[0]));
     const [source,history]=ordered[0],stamp=s.done[source];
     if(!date(stamp)||Date.parse(stamp)>now)return fail('La última sesión anterior no está finalizada o tiene fecha inválida.');
+    if(e.universal&&history.some(r=>{const q=r.session.exercises[Number(r.key.split('|').at(-2))];return !q?.universal||q.name!==r.variant||q.universal.measure!=='reps'||q.unilateral||q.universal.kind!=='single'||q.universal.prescription.setOverrides||q.universal.prescription.effort?.kind!=='rpe'}))return fail('La exposición anterior no tiene una prescripción comparable.');
     if(history.some(r=>!r.log.done||!date(r.log.date)||Date.parse(r.log.date)>now||!usable(c,r.log.weight)||!loads.comparable(c,r.loadContext)))return fail('La última exposición tiene datos incompletos o equipo/tipo de carga no comparable.');
     const weights=history.map(r=>r.log.weight),w=Math.min(...weights),same=weights.every(x=>Math.abs(x-w)<1e-7);
     if(!usable(c,w)||w<=0&&c.mode!=='plates_side')return fail('Carga anterior no utilizable.');
@@ -293,6 +295,7 @@ function createStatsAPI(records,slot,training,loads){
  }
  function measure(s,r){
   const i=Number(r.key.split('|').at(-2)),e=r.session.exercises[i],m=s.v2.stats.measures.find(x=>x.sessionId===r.session.id&&x.exerciseIndex===i&&x.variant===r.variant);if(m)return m.measure;
+  if(e?.universal)return r.variant===e.name?e.universal.measure:'unspecified';
   // Legacy reps/seconds shared one field. Only plain integer rep prescriptions are eligible.
   return /^\s*\d+\s*(?:[-–]\s*\d+\s*)?$/.test(String(e?.reps??''))&&!e?.unilateral&&r.variant===e?.name?'reps':'unspecified';
  }
@@ -349,14 +352,97 @@ function createStatsAPI(records,slot,training,loads){
  }
  return {normalize,note,saveNote,capture,adherence,groups,summarize,csv,measure,setMeasure,empty:s=>!s.v2.stats.notes.length&&!s.v2.stats.completion.length&&!s.v2.stats.measures.length};
 }
+function createProgramAPI(PB){
+ const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x),copy=x=>JSON.parse(JSON.stringify(x)),bad=(p,m)=>{throw Error(p+': '+m)},need=(v,p,m)=>{if(!v)bad(p,m)};
+ const str=(max=200)=>({type:'string',minLength:1,maxLength:max,pattern:'\\S'}),id={type:'string',pattern:'^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$'},int=(min,max)=>({type:'integer',minimum:min,maximum:max}),num=(min,max)=>({type:'number',minimum:min,maximum:max}),en=(...v)=>({enum:v}),bool={type:'boolean'},arr=(items,minItems,maxItems)=>({type:'array',items,minItems,maxItems}),o=(properties,required=[])=>({type:'object',properties,required,additionalProperties:false}),one=(...oneOf)=>({oneOf});
+ const interval=x=>one(o({value:x},['value']),o({min:x,max:x},['min','max']));
+ const effort=one(...['rpe','rir'].flatMap(k=>{const v=num(k==='rpe'?1:0,10);return [o({kind:en(k),value:v},['kind','value']),o({kind:en(k),min:v,max:v},['kind','min','max'])]}));
+ const pct=one(o({value:num(1,200),liftRef:id},['value','liftRef']),o({min:num(1,200),max:num(1,200),liftRef:id},['min','max','liftRef']));
+ const work={reps:interval(int(1,1000)),durationSeconds:interval(int(1,3600)),effort,percent1RM:pct,restSeconds:int(0,3600)};
+ const prescription={...o({sets:one(int(1,20),o({min:int(1,20),max:int(1,20)},['min','max'])),...work,warmupSets:int(0,20),setOverrides:arr(o({set:int(1,20),...work,notes:str(2000)},['set']),1,20)},['sets']),oneOf:[{required:['reps']},{required:['durationSeconds']}]};
+ const exercise=o({id,name:str(100),prescription,unilateral:bool,repBasis:en('total','per_side'),alternatives:arr(str(100),0,20),notes:str(4000),video:{type:'string',minLength:9,maxLength:2048,pattern:'^https://'}},['id','name','prescription']);
+ const block=o({id,kind:en('single','superset','circuit'),rounds:int(1,20),restAfterRoundSeconds:int(0,3600),notes:str(2000),exercises:arr(exercise,1,40)},['id','kind','exercises']);
+ const sess=o({id,title:str(),optional:bool,kind:en('normal','deload','test'),division:str(),notes:str(2000),blocks:arr(block,1,80)},['id','title','blocks']);
+ const week=o({id,label:str(),kind:en('normal','deload'),sessions:arr(sess,0,100)},['id','sessions']);
+ const schema={$schema:'https://json-schema.org/draft/2020-12/schema',title:'GymratZ program v1',...o({format:en('gymratz.program'),schemaVersion:{const:1},program:o({id,name:str(),description:str(4000),author:str(),objective:str(),weeks:arr(week,1,100)},['id','name','weeks'])},['format','schemaVersion','program'])};
+ function structural(x,s,p){
+  if(s.oneOf){let ok=0,errors=[];for(const t of s.oneOf){try{structural(x,t,p);ok++}catch(e){errors.push(e.message)}}need(ok===1,p,'Formato o valor inválido. '+(errors[0]||'Debe coincidir con una sola opción.'))}
+  if(own(s,'const'))need(x===s.const,p,'Se requiere versión '+s.const);
+  if(s.enum)need(s.enum.includes(x),p,'Valores permitidos: '+s.enum.join(', '));
+  if(s.required){need(obj(x),p,'Se esperaba un objeto');for(const k of s.required)need(own(x,k),p+'.'+k,'Campo obligatorio ausente')}
+  if(s.type==='object'){for(const k of Object.keys(x)){need(own(s.properties,k),p+'.'+k,'Campo no admitido');structural(x[k],s.properties[k],p+'.'+k)}}
+  if(s.type==='array'){need(Array.isArray(x)&&x.length>=s.minItems&&x.length<=s.maxItems,p,'Lista de '+s.minItems+' a '+s.maxItems+' elementos requerida');x.forEach((v,i)=>structural(v,s.items,p+'['+i+']'))}
+  if(s.type==='string'){need(typeof x==='string'&&(s.minLength===undefined||x.length>=s.minLength)&&(s.maxLength===undefined||x.length<=s.maxLength)&&(!s.pattern||new RegExp(s.pattern).test(x)),p,'Texto inválido o longitud fuera de rango')}
+  if(s.type==='boolean')need(typeof x==='boolean',p,'Se esperaba true o false');
+  if(s.type==='number'||s.type==='integer')need(Number.isFinite(x)&&(s.type!=='integer'||Number.isInteger(x))&&x>=s.minimum&&x<=s.maximum,p,'Número '+(s.type==='integer'?'entero ':'')+'entre '+s.minimum+' y '+s.maximum+' requerido');
+ }
+ const reserved=new Set(['__proto__','constructor','prototype',...Object.getOwnPropertyNames(Object.prototype)]);
+ function safeName(n,p){need(!reserved.has(n.trim()),p,'Nombre o identificador reservado')}
+ function guard(root){let count=0;function walk(x,p,d){need(d<=35&&++count<=200000,p,'Archivo demasiado complejo');if(x&&typeof x==='object'){for(const k of Object.keys(x)){need(!['__proto__','constructor','prototype'].includes(k),p+'.'+k,'Clave reservada');walk(x[k],p+'.'+k,d+1)}}else if(typeof x==='number')need(Number.isFinite(x),p,'Número no finito')}walk(root,'$',0)}
+ function unique(set,v,p){safeName(v,p);need(!set.has(v),p,'Identificador duplicado: '+v);set.add(v)}
+ function bounds(x,p){if(obj(x)&&own(x,'min'))need(x.min<=x.max,p,'El mínimo no puede superar el máximo')}
+ function semantic(doc){
+  const weeks=new Set(),sessions=new Set();let ns=0,ne=0;safeName(doc.program.id,'$.program.id');
+  for(const [wi,w] of doc.program.weeks.entries()){
+   const wp='$.program.weeks['+wi+']';unique(weeks,w.id,wp+'.id');
+   for(const [si,s] of w.sessions.entries()){
+    const sp=wp+'.sessions['+si+']';unique(sessions,s.id,sp+'.id');need(++ns<=300,sp,'Máximo 300 sesiones');const blocks=new Set(),exercises=new Set();let count=0;
+    for(const [bi,b] of s.blocks.entries()){
+     const bp=sp+'.blocks['+bi+']';unique(blocks,b.id,bp+'.id');need(b.kind==='single'?b.exercises.length===1:b.exercises.length>=2,bp+'.exercises','Individual: un ejercicio; grupo: dos o más');
+     if(b.kind==='single')need(b.rounds===undefined&&b.restAfterRoundSeconds===undefined,bp,'Rondas solo para bloques agrupados');
+     for(const [ei,e] of b.exercises.entries()){
+      const ep=bp+'.exercises['+ei+']',p=e.prescription;unique(exercises,e.id,ep+'.id');safeName(e.name,ep+'.name');need(++ne<=5000&&++count<=80,ep,'Máximo 80 ejercicios por sesión y 5000 por programa');
+      need(e.repBasis!=='per_side'||e.unilateral===true,ep+'.repBasis','Por lado requiere unilateral=true');if(e.unilateral)need(e.repBasis!==undefined,ep+'.repBasis','Indica total o por lado');
+      for(const k of ['sets','reps','durationSeconds','effort','percent1RM'])bounds(p[k],ep+'.prescription.'+k);
+      if(b.rounds!==undefined)need(typeof p.sets==='number'&&p.sets===b.rounds,ep+'.prescription.sets','Las series deben igualar las rondas explícitas');
+      const seen=new Set(),minimum=typeof p.sets==='number'?p.sets:p.sets.min;
+      for(const [j,x] of (p.setOverrides||[]).entries()){
+       const op=ep+'.prescription.setOverrides['+j+']';need(!seen.has(x.set)&&x.set<=minimum,op+'.set','Serie duplicada o fuera del mínimo');seen.add(x.set);need(Object.keys(x).length>1,op,'Modificación vacía');need(!(x.reps&&p.durationSeconds)&&!(x.durationSeconds&&p.reps),op,'No se cambia la unidad de trabajo');for(const k of ['reps','durationSeconds','effort','percent1RM'])bounds(x[k],op+'.'+k);
+      }
+      const names=new Set([e.name.trim().toLowerCase()]);for(const n of e.alternatives||[]){safeName(n,ep+'.alternatives');const k=n.trim().toLowerCase();need(!names.has(k),ep+'.alternatives','Alternativa duplicada');names.add(k)}
+      if(e.video){let u;try{u=new URL(e.video)}catch(err){bad(ep+'.video','URL inválida')}need(u.protocol==='https:'&&!u.username&&!u.password&&u.hostname,ep+'.video','HTTPS sin credenciales requerido')}
+     }
+    }
+   }
+  }
+  need(ns>0,'$.program.weeks','Se requiere al menos una sesión');
+ }
+ function validate(doc){guard(doc);structural(doc,schema,'$');semantic(doc);return doc}
+ const range=x=>x===undefined?'N/A':typeof x==='number'?String(x):own(x,'value')?String(x.value):x.min+'-'+x.max;
+ const effortText=x=>x?x.kind.toUpperCase()+' '+range(x):'Esfuerzo no indicado';
+ function prescriptionText(p){return range(p.sets)+' series × '+(p.reps?range(p.reps)+' reps':range(p.durationSeconds)+' s')+(p.effort?' · '+effortText(p.effort):'')+(p.percent1RM?' · '+range(p.percent1RM)+'% 1RM ('+p.percent1RM.liftRef+')':'')+(p.restSeconds!==undefined?' · descanso '+p.restSeconds+' s':'')}
+ function adapt(doc){validate(doc);const p=doc.program,sessions=[];
+  for(const [wi,w] of p.weeks.entries())for(const [si,s] of w.sessions.entries()){
+   const exercises=[];for(const b of s.blocks)for(const e of b.exercises){const q=e.prescription,measure=e.repBasis==='per_side'?'per_side':q.reps?'reps':'seconds';
+    exercises.push({name:e.name,exerciseId:e.id,sets:range(q.sets),reps:q.reps?range(q.reps):range(q.durationSeconds)+' SEC',rpe:q.effort?.kind==='rpe'?range(q.effort):'N/A',percent:q.percent1RM?range(q.percent1RM)+'%':'N/A',warmup:q.warmupSets===undefined?'N/A':String(q.warmupSets),rest:q.restSeconds===undefined?'N/A':q.restSeconds+' SEC',note:e.notes||'',alternatives:copy(e.alternatives||[]),video:e.video||'',unilateral:!!e.unilateral,universal:{blockId:b.id,kind:b.kind,rounds:b.rounds??null,restAfterRoundSeconds:b.restAfterRoundSeconds??null,blockNotes:b.notes||'',measure,repBasis:e.repBasis||'total',prescription:copy(q)}});
+   }
+   sessions.push({id:s.id,week:'u:'+w.id,weekLabel:w.label||'Semana '+(wi+1),day:si+1,title:s.title,optional:!!s.optional,kind:s.kind==='test'?'test':s.kind==='deload'||w.kind==='deload'?'deload':'normal',division:s.division||'',notes:s.notes||'',exercises});
+  }
+  return {version:1,title:p.name,universalDocument:copy(doc),sessions};
+ }
+ const isUniversal=p=>!!p&&own(p,'universalDocument');
+ function validateStored(p){if(isUniversal(p))need(PB.eq(p,adapt(p.universalDocument)),'Rutina guardada','Documento universal no coincide con la representación derivada');return p}
+ function legacy(p){guard(p);need(obj(p)&&p.version===1&&!own(p,'universalDocument'),'$','Formato antiguo no válido');need(!['logs','done','v2','rm','choices','selected','program'].some(k=>own(p,k)),'$','Parece un respaldo: usa Restaurar copia de seguridad');PB.validate({...PB.fresh(),program:p});for(const s of p.sessions){safeName(s.id,'Sesión '+s.id);need(!s.id.includes('|'),'Sesión '+s.id,'Identificador ambiguo; usa el respaldo original');for(const e of s.exercises){safeName(e.name,'Ejercicio '+e.name);if(Array.isArray(e.alternatives))for(const a of e.alternatives){need(typeof a==='string','Alternativas','Nombre inválido');safeName(a,'Alternativas')}}}return copy(p)}
+ function inspect(raw){
+  need(typeof raw==='string'&&raw.length<=2000000,'$','Archivo vacío o demasiado grande (máximo 2 MB de texto)');let d;try{d=JSON.parse(raw.replace(/^\uFEFF/,''))}catch(e){bad('$','JSON inválido. Revisa comillas, comas y llaves.')}
+  need(obj(d),'$','Se esperaba un programa JSON');
+  if(own(d,'format')||own(d,'schemaVersion')){need(d.format==='gymratz.program','$.format','Formato desconocido; se requiere gymratz.program');need(d.schemaVersion===1,'$.schemaVersion','Versión no compatible; se requiere 1');return {kind:'universal',program:adapt(d),definition:copy(d),warnings:['Superseries, circuitos y prescripciones variables se muestran y registran manualmente.','Los porcentajes y RIR no se convierten automáticamente en cargas.']}}
+  const p=legacy(d);return {kind:'legacy',program:p,definition:copy(p),warnings:['Formato antiguo: se conserva íntegro, sin reinterpretar reglas ni identificadores.']};
+ }
+ function eligible(p,option,deloadFirst){const a=p?.sessions||[];if(isUniversal(p))return a.filter(s=>!s.optional);const b=a.filter(s=>s.week!=='extra'&&(!['10A','10B'].includes(s.week)||s.week===option));return deloadFirst?[...b.filter(s=>s.week!=='11'&&s.week!==option),...b.filter(s=>s.week==='11'),...b.filter(s=>s.week===option)]:b}
+ function summary(c){const p=c.program,d=p.universalDocument?.program,a=p.sessions;return {name:p.title||p.name||'Rutina antigua',author:d?.author||p.author||'',description:d?.description||'',objective:d?.objective||'',weeks:d?d.weeks.length:new Set(a.map(s=>s.week)).size,sessions:a.length,exercises:a.reduce((n,s)=>n+s.exercises.length,0),optional:a.filter(s=>d?s.optional:s.week==='extra').length,deload:a.filter(s=>d?s.kind==='deload':s.week==='11').length,groups:d?d.weeks.flatMap(w=>w.sessions).flatMap(s=>s.blocks).filter(b=>b.kind!=='single').length:0}}
+ function canInstall(s){return s.program===null&&!['logs','done','choices','counts'].some(k=>Object.keys(s[k]).length)&&!s.v2.archives.length&&!s.v2.training.sessions.length&&!s.v2.training.custom.length&&!s.v2.training.corrections.length&&!s.v2.coach.plans.length&&!s.v2.recovery.schedule.length&&!s.v2.stats.notes.length&&!s.v2.stats.completion.length&&!s.v2.stats.measures.length}
+ function install(s,c){need(canInstall(s),'Importación','Ya hay una rutina o historial. Espera a la biblioteca multiprograma; no se reemplazará nada');const p=c.kind==='universal'?adapt(c.definition):legacy(c.definition);need(PB.eq(p,c.program),'Importación','La vista previa cambió; vuelve a validar');const n=copy(s);n.program=p;n.selected=null;PB.validate(n);return n}
+ return {schema:copy(schema),validate,adapt,validateStored,isUniversal,inspect,eligible,summary,canInstall,install,prescriptionText,effortText};
+}
 function createSessionAPI(PB){
   const {V1,V2}=PB,own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),clone=x=>JSON.parse(JSON.stringify(x));
   const need=(ok,msg)=>{if(!ok)throw Error(msg)};
   const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
   const slot=(s,id,i)=>s.program?.sessions.find(x=>x.id===id)?.exercises[i];
-  const training=trainingAPI(slot),loads=createLoadAPI(),coach=createCoachAPI(slot,training,loads,records),recovery=createRecoveryAPI(records),stats=createStatsAPI(records,slot,training,loads);
+  const training=trainingAPI(slot),loads=createLoadAPI(),coach=createCoachAPI(slot,training,loads,records),recovery=createRecoveryAPI(records),stats=createStatsAPI(records,slot,training,loads),programs=createProgramAPI(PB);
   function normalize(s){
-    PB.validate(s); need(s.version===2,'Se requiere V2');
+    PB.validate(s); need(s.version===2,'Se requiere V2');programs.validateStored(s.program);
     if(!own(s.v2,'archives'))s.v2.archives=[];
     need(Array.isArray(s.v2.archives),'Archivo de variantes inválido');
     const seen=new Set();
@@ -433,7 +519,7 @@ function createSessionAPI(PB){
   }
   function prepare(raw){return normalize(PB.prepareRestore(raw))}
   function v1Export(s){
-    normalize(s);need(s.v2.archives.length===0,'Hay variantes archivadas. V1 no puede representarlas; conserva el respaldo V2 y no reviertas todavía.');
+    normalize(s);need(!programs.isUniversal(s.program),'V1 no puede interpretar programas universales');need(s.v2.archives.length===0,'Hay variantes archivadas. V1 no puede representarlas; conserva el respaldo V2 y no reviertas todavía.');
     need(Object.values(s.v2.loadTypes).every(x=>x==='unknown'),'V1 no conserva los tipos de carga confirmados');
     need(Object.keys(s.v2).every(k=>['archives','loadTypes','legacyBaseline','training','equipment','loadDetails','coach','recovery','stats'].includes(k)),'V1 no representa todos los metadatos nuevos');
     need(stats.empty(s),'V1 no conserva notas o resúmenes de finalización');
@@ -443,7 +529,7 @@ function createSessionAPI(PB){
     need(training.empty(s),'V1 no puede conservar las adaptaciones o correcciones');
     const x=clone(s);delete x.v2;x.version=1;PB.validate(x);return x;
   }
-  return {open,normalize,changeVariant,changeCount,records,markLog,portable,prepare,v1Export,training,loads,coach,recovery,stats};
+  return {open,normalize,changeVariant,changeCount,records,markLog,portable,prepare,v1Export,training,loads,coach,recovery,stats,programs};
 }
 const PBSession=createSessionAPI(typeof PBStorage!=='undefined'?PBStorage:require('./storage.js'));
 if(typeof module!=='undefined'&&module.exports)module.exports=PBSession;
