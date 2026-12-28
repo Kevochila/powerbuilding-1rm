@@ -1,0 +1,146 @@
+{
+  "format": "gymratz.program",
+  "schemaVersion": 1,
+  "program": {
+    "id": "example-general-001",
+    "name": "Programa ficticio de fuerza general",
+    "description": "Ejemplo inventado para demostrar la estructura. No es una recomendación de entrenamiento.",
+    "author": "Ejemplo GymratZ",
+    "objective": "general",
+    "weeks": [
+      {
+        "id": "w1",
+        "label": "Semana 1",
+        "kind": "normal",
+        "sessions": [
+          {
+            "id": "s1",
+            "title": "Tren superior",
+            "optional": false,
+            "blocks": [
+              {
+                "id": "b1",
+                "kind": "single",
+                "exercises": [
+                  {
+                    "id": "e1",
+                    "name": "Press de mancuernas",
+                    "prescription": {
+                      "sets": 2,
+                      "reps": {
+                        "min": 8,
+                        "max": 10
+                      },
+                      "effort": {
+                        "kind": "rir",
+                        "value": 3
+                      },
+                      "restSeconds": 120
+                    },
+                    "unilateral": false,
+                    "notes": "Ejemplo de indicación técnica.",
+                    "alternatives": [
+                      "Press en máquina"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "b2",
+                "kind": "superset",
+                "rounds": 2,
+                "restAfterRoundSeconds": 90,
+                "exercises": [
+                  {
+                    "id": "e2",
+                    "name": "Remo unilateral",
+                    "unilateral": true,
+                    "repBasis": "per_side",
+                    "prescription": {
+                      "sets": 2,
+                      "reps": {
+                        "value": 10
+                      },
+                      "effort": {
+                        "kind": "rpe",
+                        "value": 6
+                      }
+                    }
+                  },
+                  {
+                    "id": "e3",
+                    "name": "Elevación lateral",
+                    "prescription": {
+                      "sets": 2,
+                      "reps": {
+                        "min": 12,
+                        "max": 15
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "s2",
+            "title": "Opcional",
+            "optional": true,
+            "blocks": [
+              {
+                "id": "b3",
+                "kind": "single",
+                "exercises": [
+                  {
+                    "id": "e4",
+                    "name": "Plancha",
+                    "prescription": {
+                      "sets": 2,
+                      "durationSeconds": {
+                        "value": 20
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "w2",
+        "label": "Descarga",
+        "kind": "deload",
+        "sessions": [
+          {
+            "id": "s3",
+            "title": "Cuerpo completo",
+            "blocks": [
+              {
+                "id": "b4",
+                "kind": "single",
+                "exercises": [
+                  {
+                    "id": "e5",
+                    "name": "Sentadilla con barra",
+                    "prescription": {
+                      "sets": 2,
+                      "reps": {
+                        "value": 5
+                      },
+                      "percent1RM": {
+                        "value": 50,
+                        "liftRef": "squat"
+                      },
+                      "restSeconds": 120
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
