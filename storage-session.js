@@ -265,8 +265,8 @@ function createStatsAPI(records,slot,training,loads){
  const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x),need=(x,m)=>{if(!x)throw Error(m)},finite=x=>Number.isFinite(x)&&x>=0,copy=x=>JSON.parse(JSON.stringify(x)),date=x=>typeof x==='string'&&Number.isFinite(Date.parse(x));
  const session=(s,id)=>s.program?.sessions.find(x=>x.id===id);
  function normalize(s){
-  if(!own(s.v2,'stats'))s.v2.stats={notes:[],completion:[]};
-  const d=s.v2.stats;need(obj(d)&&Array.isArray(d.notes)&&Array.isArray(d.completion),'Estadísticas inválidas');
+  if(!own(s.v2,'stats'))s.v2.stats={notes:[],completion:[],measures:[]};
+  const d=s.v2.stats;need(obj(d)&&Array.isArray(d.notes)&&Array.isArray(d.completion),'Estadísticas inválidas');if(!own(d,'measures'))d.measures=[];need(Array.isArray(d.measures),'Medidas inválidas');const measureKeys=new Set();for(const m of d.measures){need(obj(m)&&Number.isInteger(m.exerciseIndex)&&slot(s,m.sessionId,m.exerciseIndex)&&typeof m.variant==='string'&&m.variant.length>0&&['reps','seconds','per_side','unspecified'].includes(m.measure),'Medida inválida');const k=JSON.stringify([m.sessionId,m.exerciseIndex,m.variant]);need(!measureKeys.has(k),'Medida duplicada');measureKeys.add(k)}
   const keys=new Set(),ids=new Set();
   for(const n of d.notes){
    need(obj(n)&&typeof n.sessionId==='string'&&session(s,n.sessionId)&&(n.exerciseIndex===null&&n.variant===null||Number.isInteger(n.exerciseIndex)&&slot(s,n.sessionId,n.exerciseIndex)&&typeof n.variant==='string'&&n.variant.length>0)&&typeof n.text==='string'&&n.text.length<=2000&&date(n.updated),'Nota inválida');
@@ -291,11 +291,12 @@ function createStatsAPI(records,slot,training,loads){
   for(const id of eligible)if(own(s.done,id)){finalized++;const fixed=s.v2.stats.completion.find(c=>c.sessionId===id),t=fixed||tally(s,id);if(!fixed)reconstructed++;done+=t.done;required+=t.required;omitted+=t.omitted}
   return {finalized,total:eligible.length,done,required,omitted,reconstructed,sessionRate:eligible.length?finalized/eligible.length:null,setRate:required?done/required:null};
  }
- function measure(r){
-  const i=Number(r.key.split('|').at(-2)),e=r.session.exercises[i];
+ function measure(s,r){
+  const i=Number(r.key.split('|').at(-2)),e=r.session.exercises[i],m=s.v2.stats.measures.find(x=>x.sessionId===r.session.id&&x.exerciseIndex===i&&x.variant===r.variant);if(m)return m.measure;
   // Legacy reps/seconds shared one field. Only plain integer rep prescriptions are eligible.
   return /^\s*\d+\s*(?:[-–]\s*\d+\s*)?$/.test(String(e?.reps??''))&&!e?.unilateral&&r.variant===e?.name?'reps':'unspecified';
  }
+ function setMeasure(s,id,i,v,m){need(slot(s,id,i)&&typeof v==='string'&&v.length>0&&['reps','seconds','per_side','unspecified'].includes(m),'Medida inválida');const x=s.v2.stats.measures.find(x=>x.sessionId===id&&x.exerciseIndex===i&&x.variant===v);if(x)x.measure=m;else s.v2.stats.measures.push({sessionId:id,exerciseIndex:i,variant:v,measure:m})}
  function contextKey(c){return JSON.stringify([c.mode,c.equipment,c.barLb??null,c.units??null,c.bodyLb??null])}
  function groups(s,variant,from=null,to=Date.now()){
   const result=new Map();let excluded=0;
@@ -304,7 +305,7 @@ function createStatsAPI(records,slot,training,loads){
    const l=r.log,c=r.loadContext,t=Date.parse(l.date);
    if(!l.done||!finite(l.weight)||!Number.isFinite(t)||t>to||from!==null&&t<from||!c||!loads.comparable(c,c)){excluded++;continue}
    if(c.mode==='bar_total'&&(!finite(c.barLb)||l.weight<c.barLb)||c.mode==='assisted'&&c.bodyLb!=null&&l.weight>c.bodyLb){excluded++;continue}
-   const m=measure(r),key=JSON.stringify([r.variant,contextKey(c),m]);if(!result.has(key))result.set(key,{key,variant:r.variant,context:copy(c),measure:m,rows:[]});
+   const m=measure(s,r),key=JSON.stringify([r.variant,contextKey(c),m]);if(!result.has(key))result.set(key,{key,variant:r.variant,context:copy(c),measure:m,rows:[]});
    const nominal=loads.describe(l.weight,c).nominal,load=['bar_total','plates_side'].includes(c.mode)?nominal:l.weight;
    const reps=m==='reps'&&Number.isInteger(l.reps)&&l.reps>0?l.reps:null,rpe=Number.isFinite(l.rpe)&&l.rpe>=1&&l.rpe<=10?l.rpe:null;
    const volume=reps!==null&&nominal!==null&&['bar_total','plates_side','dumbbell_each','machine_arm'].includes(c.mode)?nominal*reps:null;
@@ -328,25 +329,25 @@ function createStatsAPI(records,slot,training,loads){
   points.sort((a,b)=>Date.parse(a.date)-Date.parse(b.date));
   const volumes=rows.map(x=>x.volume).filter(x=>x!==null),loads=rows.map(x=>x.load).filter(x=>x!==null);
   // Bodyweight and assistance are not strength PRs; selected machine resistance is only comparable on same machine.
-  const pr=lower||g.context.mode==='bodyweight_added'?null:best(loads);
+  const pr=lower||g.context.mode==='bodyweight_added'?null:best(rows.filter(x=>x.reps!==null&&x.load>0).map(x=>x.load));
   return {points,sets:rows.length,pr,bestE1rm:max(rows.map(x=>x.e1rm).filter(x=>x!==null)),volume:volumes.length?volumes.reduce((x,y)=>x+y,0):null,volumeSets:volumes.length};
  }
  function csv(s){
-  const header=['kind','program','session_id','session_title','exercise_index','variant','set_index','date','done','raw_weight_lb','load_mode','equipment','bar_lb','implement_count','body_lb','nominal_lb','reps_or_seconds','rpe','planned_weight_lb','planned_reps','rest_seconds','plan_index','note'];
+  const header=['kind','program','session_id','session_title','exercise_index','variant','set_index','date','done','raw_weight_lb','load_mode','equipment','bar_lb','implement_count','body_lb','nominal_lb','reps_or_seconds','rpe','planned_weight_lb','planned_reps','rest_seconds','plan_index','note','measure'];
   const rows=[header],program=s.program?.title||s.program?.name||'';
   const ctx=c=>[c?.mode||'unknown',c?.equipment,c?.barLb,c?.units,c?.bodyLb];
   for(const r of records(s)){
    const [j,i]=r.key.split('|').slice(-2).reverse().map(Number),l=r.log,c=r.loadContext;
-   rows.push(['effective',program,r.session.id,r.session.title,i,r.variant,j,l.date,l.done,l.weight,...ctx(c),loads.describe(l.weight,c).nominal,l.reps,l.rpe]);
+   rows.push(['effective',program,r.session.id,r.session.title,i,r.variant,j,l.date,l.done,l.weight,...ctx(c),loads.describe(l.weight,c).nominal,l.reps,l.rpe,null,null,null,null,null,measure(s,r)]);
   }
   for(const [pi,p] of s.v2.coach.plans.entries())for(const [j,w] of p.warmups.entries()){
-   const a=w.actual;rows.push(['warmup',program,p.sessionId,session(s,p.sessionId)?.title,p.exerciseIndex,p.variant,j,a.date,a.done,a.weight,...ctx(p.context),loads.describe(a.weight,p.context).nominal,a.reps,a.rpe,w.weight,w.reps,w.rest,pi]);
+   const a=w.actual;rows.push(['warmup',program,p.sessionId,session(s,p.sessionId)?.title,p.exerciseIndex,p.variant,j,a.date,a.done,a.weight,...ctx(p.context),loads.describe(a.weight,p.context).nominal,a.reps,a.rpe,w.weight,w.reps,w.rest,pi,null,'reps']);
   }
   for(const n of s.v2.stats.notes)rows.push(['note',program,n.sessionId,session(s,n.sessionId)?.title,n.exerciseIndex,n.variant,null,n.updated,...Array(14).fill(null),n.text]);
   const escape=v=>{let str=v==null?'':String(v);if(typeof v==='string'&&/^[\s\uFEFF]*[=+\-@]/.test(str)||typeof v==='string'&&/^[\t\r\n]/.test(str))str="'"+str;return '"'+str.replace(/"/g,'""')+'"'};
   return '\uFEFF'+rows.map(r=>header.map((_,i)=>escape(r[i])).join(',')).join('\r\n')+'\r\n';
  }
- return {normalize,note,saveNote,capture,adherence,groups,summarize,csv,empty:s=>!s.v2.stats.notes.length&&!s.v2.stats.completion.length};
+ return {normalize,note,saveNote,capture,adherence,groups,summarize,csv,measure,setMeasure,empty:s=>!s.v2.stats.notes.length&&!s.v2.stats.completion.length&&!s.v2.stats.measures.length};
 }
 function createSessionAPI(PB){
   const {V1,V2}=PB,own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),clone=x=>JSON.parse(JSON.stringify(x));

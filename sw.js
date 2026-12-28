@@ -1,5 +1,5 @@
 'use strict';
-const CACHE='powerbuilding-app-v2-dev7';
+const CACHE='powerbuilding-app-v2-dev7b';
 const FILES=['./index.html','./storage.js','./storage-session.js','./app.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 const urls=FILES.map(x=>new URL(x,self.registration.scope).href);
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(urls.map(u=>new Request(u,{cache:'reload'}))))));
