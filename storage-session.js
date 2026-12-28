@@ -44,12 +44,61 @@ function trainingAPI(slot){
   const empty=s=>Object.values(s.v2.training).every(x=>Array.isArray(x)&&x.length===0);
   return {normalize,enabled,setEnabled,target,setTarget,count,omitted,setOmitted,tally,options,add,correct,empty};
 }
+function createLoadAPI(){
+ const modes={unknown:'Sin confirmar',bar_total:'Peso total de barra',plates_side:'Discos por lado',dumbbell_each:'Peso por mancuerna',machine_arm:'Peso por brazo de máquina',machine_selected:'Resistencia seleccionada',assisted:'Peso de asistencia',bodyweight_added:'Peso corporal + lastre'};
+ const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x),num=x=>Number.isFinite(x)&&x>=0,need=(v,m)=>{if(!v)throw Error(m)};
+ function context(c){
+  need(obj(c)&&own(modes,c.mode)&&c.mode!=='unknown'&&typeof c.equipment==='string'&&c.equipment.trim()&&c.equipment.length<=100,'Selecciona tipo y equipo');
+  const x={mode:c.mode,equipment:c.equipment.trim()};
+  if(c.mode==='plates_side')need(num(c.barLb),'Confirma el peso efectivo de barra');
+  if(['bar_total','plates_side'].includes(c.mode)&&c.barLb!=null){need(num(c.barLb),'Barra inválida');x.barLb=c.barLb}
+  if(['dumbbell_each','machine_arm'].includes(c.mode)&&c.units!=null){need([1,2].includes(c.units),'Implementos inválidos');x.units=c.units}
+  if(['assisted','bodyweight_added'].includes(c.mode)&&c.bodyLb!=null){need(Number.isFinite(c.bodyLb)&&c.bodyLb>0,'Peso corporal inválido');x.bodyLb=c.bodyLb}
+  return x;
+ }
+ function normalize(s){
+  if(!own(s.v2,'equipment'))s.v2.equipment={smithBarLb:25,profiles:[]};
+  const e=s.v2.equipment;need(obj(e)&&num(e.smithBarLb)&&Array.isArray(e.profiles),'Equipo inválido');
+  const seen=new Set();for(const p of e.profiles){need(obj(p)&&typeof p.variant==='string'&&p.variant.length&&!seen.has(p.variant),'Perfil inválido');seen.add(p.variant);context(p.context)}
+  function validate(logs,types,details){need(obj(details),'Detalles inválidos');for(const [k,t] of Object.entries(types)){need(own(modes,t),'Tipo inválido');if(t==='unknown')need(!own(details,k),'Detalle contradictorio');else{need(own(details,k)&&details[k].mode===t,'Falta contexto');context(details[k])}}for(const k of Object.keys(details))need(own(logs,k)&&own(types,k),'Detalle huérfano')}
+  if(!own(s.v2,'loadDetails'))s.v2.loadDetails={};validate(s.logs,s.v2.loadTypes,s.v2.loadDetails);
+  for(const a of s.v2.archives){if(!own(a,'loadDetails'))a.loadDetails={};validate(a.logs,a.loadTypes,a.loadDetails)}return s;
+ }
+ function setSmith(s,v){need(num(v),'Barra inválida');s.v2.equipment.smithBarLb=v}
+ const profile=(s,v)=>s.v2.equipment.profiles.find(p=>p.variant===v)?.context;
+ function setProfile(s,v,c){need(typeof v==='string'&&v.length,'Variante inválida');const x=context(c),p=s.v2.equipment.profiles.find(p=>p.variant===v);if(p)p.context=x;else s.v2.equipment.profiles.push({variant:v,context:x});return x}
+ function confirm(s,k,v,c){
+  const slot=k.slice(0,k.lastIndexOf('|')),pos=slot.lastIndexOf('|'),id=slot.slice(0,pos),i=Number(slot.slice(pos+1)),e=s.program?.sessions.find(x=>x.id===id)?.exercises[i];
+  need(e,'Serie inexistente');let t,d;
+  if((s.choices[slot]||e.name)===v&&own(s.logs,k)){t=s.v2.loadTypes;d=s.v2.loadDetails}
+  else{const a=s.v2.archives.find(a=>a.slot===slot&&a.variant===v&&own(a.logs,k));need(a,'Registro inexistente');t=a.loadTypes;d=a.loadDetails}
+  if(c.mode==='unknown'){t[k]='unknown';delete d[k];return}const x=context(c);t[k]=x.mode;d[k]=x;
+ }
+ function applyNew(s,k,v){const p=profile(s,v);if(p&&s.v2.loadTypes[k]==='unknown')confirm(s,k,v,p)}
+ function describe(w,c){
+  const r={label:modes[c?.mode||'unknown'],nominal:null,perSide:null};if(!c||c.mode==='unknown'||!num(w))return r;const x=context(c);
+  if(x.mode==='bar_total'){r.nominal=w;if(x.barLb!=null&&w>=x.barLb)r.perSide=(w-x.barLb)/2}
+  if(x.mode==='plates_side'){r.nominal=x.barLb+2*w;r.perSide=w}
+  if(['dumbbell_each','machine_arm'].includes(x.mode)&&x.units!=null)r.nominal=w*x.units;
+  if(x.mode==='bodyweight_added'&&x.bodyLb!=null)r.nominal=x.bodyLb+w;
+  if(x.mode==='assisted'&&x.bodyLb!=null&&w<=x.bodyLb)r.nominal=x.bodyLb-w;
+  if(!Number.isFinite(r.nominal))r.nominal=null;return r;
+ }
+ function plates(total,bar,sizes){
+  need(num(total)&&num(bar)&&total>=bar&&Array.isArray(sizes)&&sizes.length&&sizes.every(x=>Number.isFinite(x)&&x>0),'Total o discos inválidos');
+  let remaining=(total-bar)/2;const items=[];for(const x of [...new Set(sizes)].sort((a,b)=>b-a)){const n=Math.floor((remaining+1e-9)/x);if(n){items.push({size:x,count:n});remaining-=n*x}}
+  return {perSide:(total-bar)/2,items,achieved:total-2*Math.max(0,remaining),remainder:Math.max(0,remaining)};
+ }
+ const comparable=(a,b)=>!!a&&!!b&&a.mode!=='unknown'&&b.mode!=='unknown'&&['mode','equipment','barLb','bodyLb','units'].every(k=>context(a)[k]===context(b)[k]);
+ const empty=s=>s.v2.equipment.smithBarLb===25&&!s.v2.equipment.profiles.length&&!Object.keys(s.v2.loadDetails).length;
+ return {modes,normalize,setSmith,profile,setProfile,confirm,applyNew,describe,plates,comparable,empty};
+}
 function createSessionAPI(PB){
   const {V1,V2}=PB,own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),clone=x=>JSON.parse(JSON.stringify(x));
   const need=(ok,msg)=>{if(!ok)throw Error(msg)};
   const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
   const slot=(s,id,i)=>s.program?.sessions.find(x=>x.id===id)?.exercises[i];
-  const training=trainingAPI(slot);
+  const training=trainingAPI(slot),loads=createLoadAPI();
   function normalize(s){
     PB.validate(s); need(s.version===2,'Se requiere V2');
     if(!own(s.v2,'archives'))s.v2.archives=[];
@@ -66,19 +115,19 @@ function createSessionAPI(PB){
       // Reuse the V1/V2 validator for the archived records, without recursion.
       PB.validate({...s,logs:a.logs,v2:{loadTypes:a.loadTypes}});
     }
-    return training.normalize(s);
+    return loads.normalize(training.normalize(s));
   }
   function changeVariant(s,id,i,variant){
     normalize(s);const e=slot(s,id,i),k=id+'|'+i;
     need(e&&training.options(s,id,i).includes(variant),'Alternativa no disponible');
     const old=s.choices[k]||e.name;if(old===variant)return;
-    const logs={},loadTypes={};
+    const logs={},loadTypes={},loadDetails={};
     for(const key of Object.keys(s.logs).filter(x=>x.startsWith(k+'|'))){
-      logs[key]=s.logs[key];loadTypes[key]=s.v2.loadTypes[key];delete s.logs[key];delete s.v2.loadTypes[key];
+      logs[key]=s.logs[key];loadTypes[key]=s.v2.loadTypes[key];if(own(s.v2.loadDetails,key)){loadDetails[key]=s.v2.loadDetails[key];delete s.v2.loadDetails[key]}delete s.logs[key];delete s.v2.loadTypes[key];
     }
-    if(Object.keys(logs).length)s.v2.archives.push({slot:k,variant:old,logs,loadTypes});
+    if(Object.keys(logs).length)s.v2.archives.push({slot:k,variant:old,logs,loadTypes,loadDetails});
     const idx=s.v2.archives.findIndex(x=>x.slot===k&&x.variant===variant);
-    if(idx>=0){const a=s.v2.archives.splice(idx,1)[0];Object.assign(s.logs,a.logs);Object.assign(s.v2.loadTypes,a.loadTypes)}
+    if(idx>=0){const a=s.v2.archives.splice(idx,1)[0];Object.assign(s.logs,a.logs);Object.assign(s.v2.loadTypes,a.loadTypes);Object.assign(s.v2.loadDetails,a.loadDetails)}
     s.choices[k]=variant;normalize(s);
   }
   function changeCount(s,id,i,n){
@@ -89,11 +138,11 @@ function createSessionAPI(PB){
     const result=[];
     for(const x of s.program?.sessions||[])x.exercises.forEach((e,i)=>{
       const k=x.id+'|'+i,active=s.choices[k]||e.name;
-      for(const [key,log] of Object.entries(s.logs))if(key.startsWith(k+'|'))result.push({key,session:x,variant:active,log,loadType:s.v2.loadTypes[key]});
+      for(const [key,log] of Object.entries(s.logs))if(key.startsWith(k+'|'))result.push({key,session:x,variant:active,log,loadType:s.v2.loadTypes[key],loadContext:s.v2.loadDetails[key]});
     });
     for(const a of s.v2.archives){
       const id=a.slot.slice(0,a.slot.lastIndexOf('|')),x=s.program.sessions.find(y=>y.id===id);
-      for(const [key,log] of Object.entries(a.logs))result.push({key,session:x,variant:a.variant,log,loadType:a.loadTypes[key]});
+      for(const [key,log] of Object.entries(a.logs))result.push({key,session:x,variant:a.variant,log,loadType:a.loadTypes[key],loadContext:a.loadDetails[key]});
     }
     return result;
   }
@@ -130,11 +179,12 @@ function createSessionAPI(PB){
   function v1Export(s){
     normalize(s);need(s.v2.archives.length===0,'Hay variantes archivadas. V1 no puede representarlas; conserva el respaldo V2 y no reviertas todavía.');
     need(Object.values(s.v2.loadTypes).every(x=>x==='unknown'),'V1 no conserva los tipos de carga confirmados');
-    need(Object.keys(s.v2).every(k=>['archives','loadTypes','legacyBaseline','training'].includes(k)),'V1 no representa todos los metadatos nuevos');
+    need(Object.keys(s.v2).every(k=>['archives','loadTypes','legacyBaseline','training','equipment','loadDetails'].includes(k)),'V1 no representa todos los metadatos nuevos');
+    need(loads.empty(s),'V1 no conserva los perfiles o detalles de carga');
     need(training.empty(s),'V1 no puede conservar las adaptaciones o correcciones');
     const x=clone(s);delete x.v2;x.version=1;PB.validate(x);return x;
   }
-  return {open,normalize,changeVariant,changeCount,records,markLog,portable,prepare,v1Export,training};
+  return {open,normalize,changeVariant,changeCount,records,markLog,portable,prepare,v1Export,training,loads};
 }
 const PBSession=createSessionAPI(typeof PBStorage!=='undefined'?PBStorage:require('./storage.js'));
 if(typeof module!=='undefined'&&module.exports)module.exports=PBSession;
