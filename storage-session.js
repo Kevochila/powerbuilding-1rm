@@ -435,6 +435,68 @@ function createProgramAPI(PB){
  function install(s,c){need(canInstall(s),'Importación','Ya hay una rutina o historial. Espera a la biblioteca multiprograma; no se reemplazará nada');const p=c.kind==='universal'?adapt(c.definition):legacy(c.definition);need(PB.eq(p,c.program),'Importación','La vista previa cambió; vuelve a validar');const n=copy(s);n.program=p;n.selected=null;PB.validate(n);return n}
  return {schema:copy(schema),validate,adapt,validateStored,isUniversal,inspect,eligible,summary,canInstall,install,prescriptionText,effortText};
 }
+function createLibraryAPI(PB,normalize,portable,v1Export,programs){
+ const {V1,V2}=PB,own=(x,k)=>Object.prototype.hasOwnProperty.call(x,k),obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x),clone=x=>JSON.parse(JSON.stringify(x)),need=(x,m)=>{if(!x)throw Error(m)},format='gymratz.library',date=x=>typeof x==='string'&&Number.isFinite(Date.parse(x));
+ const prefs=s=>({unit:s.unit,round:s.round,bar:s.bar,smithBarLb:s.v2.equipment.smithBarLb});
+ function split(s){const x=portable(s);for(const k of ['unit','round','bar'])delete x[k];delete x.v2.equipment.smithBarLb;return x}
+ function join(x,p){const s=clone(x);s.unit=p.unit;s.round=p.round;s.bar=p.bar;s.v2.equipment.smithBarLb=p.smithBarLb;return normalize(s)}
+ const blank=()=>normalize(PB.migrate(PB.fresh()));
+ function newId(root){for(let i=0;i<20;i++){const id='p-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);if(!root.entries.some(x=>x.id===id))return id}throw Error('No se pudo asignar un identificador local único')}
+ function validate(r){
+  need(obj(r)&&r.format===format&&r.schemaVersion===1&&r.version===3,'Versión de biblioteca incompatible');
+  need(Object.keys(r).every(k=>['format','schemaVersion','version','preferences','activeProgramId','entries','workspace','legacyBaseline'].includes(k)),'Campos desconocidos de biblioteca');
+  const p=r.preferences;need(obj(p)&&Object.keys(p).length===4&&['lb','kg'].includes(p.unit)&&Number.isFinite(p.round)&&p.round>0&&Number.isFinite(p.bar)&&p.bar>0&&Number.isFinite(p.smithBarLb)&&p.smithBarLb>=0,'Preferencias de biblioteca inválidas');
+  need(Array.isArray(r.entries)&&r.entries.length<=100,'Biblioteca inválida (máximo 100 programas)');
+  if(own(r,'legacyBaseline'))need(r.legacyBaseline===null||typeof r.legacyBaseline==='string','Referencia V1 inválida');
+  function checkState(x,hasProgram){need(obj(x)&&obj(x.v2)&&obj(x.v2.equipment)&&!own(x,'unit')&&!own(x,'round')&&!own(x,'bar')&&!own(x.v2.equipment,'smithBarLb')&&!own(x.v2,'legacyBaseline'),'Estado de programa inválido o preferencias duplicadas');const s=join(x,p);need((s.program!==null)===hasProgram,'Programa o espacio sin rutina inválido');return s}
+  checkState(r.workspace,false);const ids=new Set();
+  for(const e of r.entries){need(obj(e)&&Object.keys(e).every(k=>['id','created','archived','state'].includes(k))&&typeof e.id==='string'&&/^p-[a-z0-9]+-[a-z0-9]+$/.test(e.id)&&!ids.has(e.id)&&date(e.created)&&(e.archived===null||date(e.archived)),'Entrada de biblioteca inválida o duplicada');ids.add(e.id);checkState(e.state,true)}
+  need(r.activeProgramId===null||r.entries.some(e=>e.id===r.activeProgramId&&e.archived===null),'Programa activo inválido o archivado');return r
+ }
+ function migrate(s){s=normalize(clone(s));const p=prefs(s),r={format,schemaVersion:1,version:3,preferences:p,activeProgramId:null,entries:[],workspace:split(s.program?blank():s)};
+  if(s.program){const id=newId(r);r.entries.push({id,created:new Date().toISOString(),archived:null,state:split(s)});r.activeProgramId=id}
+  validate(r);need(PB.eq(portable(active(r)),portable(s)),'La migración alteró el estado original');return r
+ }
+ function active(r){return join(r.activeProgramId===null?r.workspace:r.entries.find(e=>e.id===r.activeProgramId).state,r.preferences)}
+ function pack(root,s){
+  const r=clone(root);normalize(s);const prev=active(r);need(PB.eq(prev.program,s.program),'No se puede sustituir la definición activa durante el guardado');
+  r.preferences=prefs(s);const x=split(s);if(r.activeProgramId===null)r.workspace=x;else r.entries.find(e=>e.id===r.activeProgramId).state=x;
+  return r
+ }
+ function prepare(raw){need(typeof raw==='string','Respaldo inválido');const x=JSON.parse(raw.replace(/^\uFEFF/,''));if(x?.format===format||x?.version===3){validate(x);const r=clone(x);delete r.legacyBaseline;return r}return migrate(normalize(PB.migrate(x)))}
+ function exportRoot(r){const x=clone(r);delete x.legacyBaseline;return x}
+ function oldExport(r){validate(r);need(r.entries.length<=1&&!r.entries.some(e=>e.archived!==null)&&(!r.entries.length||r.activeProgramId===r.entries[0].id),'V1 no conserva toda la biblioteca');if(r.entries.length)need(PB.eq(r.workspace,split(blank())),'V1 no conserva los datos fuera del programa activo');return v1Export(active(r))}
+ function add(root,c){
+  const r=clone(root);need(r.entries.length<100,'Biblioteca llena: máximo 100 programas');
+  const s=r.entries.length===0?join(r.workspace,r.preferences):join(split(blank()),r.preferences);
+  // Candidate is independently revalidated by the stage 8 importer.
+  const next=programs.install(s,c),id=newId(r);r.entries.push({id,created:new Date().toISOString(),archived:null,state:split(next)});
+  if(root.entries.length===0)r.workspace=split(blank());
+  r.activeProgramId=id;return validate(r)
+ }
+ function choose(root,id){const r=clone(root),e=r.entries.find(x=>x.id===id);need(e&&e.archived===null,'Programa no disponible');r.activeProgramId=id;return r}
+ function archive(root,id){const r=clone(root),e=r.entries.find(x=>x.id===id);need(e&&e.archived===null,'Programa no disponible');e.archived=new Date().toISOString();if(r.activeProgramId===id)r.activeProgramId=r.entries.find(x=>x.archived===null)?.id??null;return r}
+ function restore(root,id){const r=clone(root),e=r.entries.find(x=>x.id===id);need(e&&e.archived!==null,'Programa no archivado');e.archived=null;if(r.activeProgramId===null)r.activeProgramId=id;return r}
+ function list(r){return r.entries.map(e=>{const s=join(e.state,r.preferences),p=s.program,d=p.universalDocument?.program;return {id:e.id,name:p.title||p.name||'Rutina antigua',author:d?.author||p.author||'',archived:e.archived,active:e.id===r.activeProgramId,finished:Object.keys(s.done).length,total:programs.eligible(p,s.option,s.deloadFirst).length,selected:s.selected,records:Object.keys(s.logs).length+s.v2.archives.reduce((n,a)=>n+Object.keys(a.logs).length,0)}})}
+ function open(storage){
+  const legacy=storage.getItem(V1),existing=storage.getItem(V2);let expected=existing,root;
+  function check(){need(storage.getItem(V1)===legacy&&storage.getItem(V2)===expected,'Otra instancia modificó los datos. No se sobrescribieron los cambios.')}
+  function snapshot(){if(expected===null)return null;check();const key='powerbuilding-1rm-v2-recovery-'+new Date().toISOString()+'-'+Math.random().toString(36).slice(2);need(storage.getItem(key)===null,'Colisión de respaldo');storage.setItem(key,expected);need(storage.getItem(key)===expected,'No se pudo verificar la copia anterior');check();return key}
+  function write(r){check();validate(r);r.legacyBaseline=legacy;const raw=JSON.stringify(r);storage.setItem(V2,raw);need(storage.getItem(V2)===raw&&storage.getItem(V1)===legacy,'No se pudo verificar el guardado');expected=raw;root=r}
+  if(existing===null){const old=legacy===null?PB.fresh():JSON.parse(legacy);need(old.version===1,'Clave V1 incompatible');write(migrate(PB.migrate(old)))}
+  else{
+   const x=JSON.parse(existing);
+   if(x?.format===format||x?.version===3){validate(x);need(own(x,'legacyBaseline')&&x.legacyBaseline===legacy,'V1 cambió o falta su referencia; conserva ambas copias');root=x}
+   else{need(x.version===2&&obj(x.v2)&&own(x.v2,'legacyBaseline')&&x.v2.legacyBaseline===legacy,'V1 cambió o falta su referencia; conserva ambas copias');const r=migrate(x);snapshot();write(r)}
+  }
+  let state=active(root);
+  function save(next){write(pack(root,next));state=next;return true}
+  function transition(next,op,id){const packed=pack(root,next),r=op(packed,id);write(r);state=active(root);return state}
+  function replace(next){const r=next?.format===format?clone(next):migrate(next);validate(r);snapshot();write(r);state=active(root);return state}
+  return {get state(){return state},check,save,replace,add:(s,c)=>transition(s,add,c),choose:(s,id)=>transition(s,choose,id),archive:(s,id)=>transition(s,archive,id),restore:(s,id)=>transition(s,restore,id),list:()=>list(root),export:s=>exportRoot(pack(root,s)),exportV1:s=>oldExport(pack(root,s)),activeId:()=>root.activeProgramId}
+ }
+ return {format,validate,migrate,prepare,active,add,choose,archive,restore,list,open,exportRoot,oldExport};
+}
 function createSessionAPI(PB){
   const {V1,V2}=PB,own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),clone=x=>JSON.parse(JSON.stringify(x));
   const need=(ok,msg)=>{if(!ok)throw Error(msg)};
@@ -490,33 +552,8 @@ function createSessionAPI(PB){
   }
   function markLog(s,key){if(!own(s.v2.loadTypes,key))s.v2.loadTypes[key]='unknown'}
   function portable(s){const x=clone(s);delete x.v2.legacyBaseline;return x}
-  function open(storage){
-    const legacy=storage.getItem(V1),existing=storage.getItem(V2);
-    let state,expected=existing;
-    if(existing===null){
-      state=normalize(PB.migrate(legacy===null?PB.fresh():JSON.parse(legacy)));
-      state.v2.legacyBaseline=legacy;
-      const raw=JSON.stringify(state);
-      need(storage.getItem(V1)===legacy&&storage.getItem(V2)===null,'Cambios concurrentes durante la migración');
-      storage.setItem(V2,raw);need(storage.getItem(V2)===raw&&storage.getItem(V1)===legacy,'No se pudo verificar la migración');expected=raw;
-    }else{
-      state=normalize(JSON.parse(existing));
-      need(own(state.v2,'legacyBaseline')&&state.v2.legacyBaseline===legacy,'V1 cambió o falta su referencia; conserva ambas copias y revisa el conflicto');
-    }
-    function check(){need(storage.getItem(V1)===legacy&&storage.getItem(V2)===expected,'Otra instancia modificó los datos. No se sobrescribieron los cambios.')}
-    function save(next){
-      check();normalize(next);next.v2.legacyBaseline=legacy;
-      const raw=JSON.stringify(next);storage.setItem(V2,raw);
-      need(storage.getItem(V2)===raw&&storage.getItem(V1)===legacy,'No se pudo verificar el guardado');expected=raw;return true;
-    }
-    function snapshot(){
-      check();const key='powerbuilding-1rm-v2-recovery-'+new Date().toISOString()+'-'+Math.random().toString(36).slice(2);
-      need(storage.getItem(key)===null,'Colisión de respaldo');storage.setItem(key,expected);
-      need(storage.getItem(key)===expected,'No se pudo verificar el respaldo previo');check();return key;
-    }
-    function replace(next){normalize(next);snapshot();save(next);return next}
-    return {state,check,save,replace};
-  }
+  const library=createLibraryAPI(PB,normalize,portable,v1Export,programs);
+  const open=library.open;
   function prepare(raw){return normalize(PB.prepareRestore(raw))}
   function v1Export(s){
     normalize(s);need(!programs.isUniversal(s.program),'V1 no puede interpretar programas universales');need(s.v2.archives.length===0,'Hay variantes archivadas. V1 no puede representarlas; conserva el respaldo V2 y no reviertas todavía.');
@@ -529,7 +566,7 @@ function createSessionAPI(PB){
     need(training.empty(s),'V1 no puede conservar las adaptaciones o correcciones');
     const x=clone(s);delete x.v2;x.version=1;PB.validate(x);return x;
   }
-  return {open,normalize,changeVariant,changeCount,records,markLog,portable,prepare,v1Export,training,loads,coach,recovery,stats,programs};
+  return {open,normalize,changeVariant,changeCount,records,markLog,portable,prepare,v1Export,training,loads,coach,recovery,stats,programs,library};
 }
 const PBSession=createSessionAPI(typeof PBStorage!=='undefined'?PBStorage:require('./storage.js'));
 if(typeof module!=='undefined'&&module.exports)module.exports=PBSession;
