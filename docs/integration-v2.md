@@ -1,0 +1,9 @@
+# Integración V2 — etapa 2 (no desplegar todavía)
+La aplicación utiliza V2 en la rama de desarrollo; V1 permanece intacta. Se conserva una referencia exacta local de V1 en v2.legacyBaseline para detectar modificaciones posteriores. La copia portable excluye esta referencia interna; sigue incluyendo todo el historial, archivos de variantes, rutina y preferencias. No publiques copias reales.
+- Cambio de variante: archiva las series con sus claves originales y tipos de carga; si se vuelve a seleccionar, recupera sus series. La identificación histórica sigue sin confirmarse. Reducir series solo cambia visibilidad.
+- Restaurar/reiniciar: guarda un snapshot local verificable antes del reemplazo. Si falta cuota, se bloquea. Exporta los snapshots desde Ajustes como paquete JSON (recuperación manual todavía).
+- Conflictos: comparación optimista de V1/V2 antes y después de escribir, más storage event. No es una transacción ni una exclusión mutua entre pestañas; falta probar carreras reales y definir coordinación antes de producción.
+- Guardado bloqueado: exporta memoria, V1, V2 o snapshots. No borres almacenamiento. Una V2 preexistente sin baseline se bloquea; requiere revisión manual.
+- Reversión: exporta V2 completa primero. Si no existen archivos de variantes ni metadatos incompatibles, exporta copia V1 explícita; no escribe V1 ni revierte código automáticamente. Si hay datos incompatibles, se bloquea esa exportación; queda pendiente estrategia de reversión completa.
+- SW: shell cacheado por versión, sin skipWaiting ni claim; conserva cachés anteriores. La transición desde el SW V1 y Safari real requieren pruebas. No publicar.
+- Tests: node tests/storage.test.cjs y node tests/session.test.cjs; opcionalmente pasa ruta local privada al JSON. Tests de interfaz con DOM simulado, no navegador real.
