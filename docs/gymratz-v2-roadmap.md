@@ -11,7 +11,7 @@ La identidad oficial del proyecto es GymratZ (G = GPT, Z = Zoloeta), lema propue
 | 4 | Tipos de carga, equipos, confirmación histórica | Implementado |
 | 5 | Calentamientos independientes, progresión conservadora, historial por variante/equipo/RPE, aprobación manual | Implementado; validación real pendiente |
 | 6 | Calendario, recuperación, días opcionales y planificación genérica | Implementado; validación real pendiente |
-| 7 | Progreso, estadísticas, notas técnicas, CSV, UX | Pendiente |
+| 7 | Progreso, estadísticas, notas técnicas, CSV, UX | Implementado; validación real pendiente |
 | 8 | Fundamentos universales: esquema JSON estable, adaptador legado, validación, previsualización | Pendiente |
 | 9 | Biblioteca privada multiprograma, creación/editor, importación, selección, archivo, migración | Pendiente |
 | 10 | Apariencia accesible: oscuro, claro, sistema, acentos y vista previa | Pendiente |

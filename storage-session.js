@@ -261,12 +261,99 @@ function createRecoveryAPI(records){
  function empty(s){return !s.v2.recovery.days.length&&!s.v2.recovery.schedule.length}
  return {normalize,dayKey,validDay,shift,daily,saveDay,schedule,events,elapsed,policy,empty};
 }
+function createStatsAPI(records,slot,training,loads){
+ const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x),need=(x,m)=>{if(!x)throw Error(m)},finite=x=>Number.isFinite(x)&&x>=0,copy=x=>JSON.parse(JSON.stringify(x)),date=x=>typeof x==='string'&&Number.isFinite(Date.parse(x));
+ const session=(s,id)=>s.program?.sessions.find(x=>x.id===id);
+ function normalize(s){
+  if(!own(s.v2,'stats'))s.v2.stats={notes:[],completion:[]};
+  const d=s.v2.stats;need(obj(d)&&Array.isArray(d.notes)&&Array.isArray(d.completion),'Estadísticas inválidas');
+  const keys=new Set(),ids=new Set();
+  for(const n of d.notes){
+   need(obj(n)&&typeof n.sessionId==='string'&&session(s,n.sessionId)&&(n.exerciseIndex===null&&n.variant===null||Number.isInteger(n.exerciseIndex)&&slot(s,n.sessionId,n.exerciseIndex)&&typeof n.variant==='string'&&n.variant.length>0)&&typeof n.text==='string'&&n.text.length<=2000&&date(n.updated),'Nota inválida');
+   const k=JSON.stringify([n.sessionId,n.exerciseIndex,n.variant]);need(!keys.has(k),'Nota duplicada');keys.add(k);
+  }
+  for(const c of d.completion){
+   need(obj(c)&&session(s,c.sessionId)&&own(s.done,c.sessionId)&&!ids.has(c.sessionId)&&c.date===s.done[c.sessionId]&&['done','required','omitted'].every(k=>Number.isInteger(c[k])&&c[k]>=0)&&c.done<=c.required,'Resumen de finalización inválido');ids.add(c.sessionId);
+  }
+  return s;
+ }
+ function note(s,id,i=null,v=null){return s.v2.stats.notes.find(n=>n.sessionId===id&&n.exerciseIndex===i&&n.variant===v)?.text||''}
+ function saveNote(s,id,i,v,text){
+  need(session(s,id)&&(i===null&&v===null||Number.isInteger(i)&&slot(s,id,i)&&typeof v==='string'&&v.length>0)&&typeof text==='string'&&text.length<=2000,'Nota o ejercicio inválido');
+  const n={sessionId:id,exerciseIndex:i,variant:v,text,updated:new Date().toISOString()},p=s.v2.stats.notes.findIndex(x=>x.sessionId===id&&x.exerciseIndex===i&&x.variant===v);
+  if(p>=0)s.v2.stats.notes[p]=n;else if(text)s.v2.stats.notes.push(n);
+ }
+ function tally(s,id){const x=session(s,id);need(x,'Sesión inexistente');let done=0,required=0,omitted=0;x.exercises.forEach((e,i)=>{const t=training.tally(s,id,i);done+=t.done;required+=t.required;omitted+=t.skipped});return {done,required,omitted}}
+ function capture(s,id){need(own(s.done,id),'Sesión no finalizada');if(!s.v2.stats.completion.some(c=>c.sessionId===id))s.v2.stats.completion.push({sessionId:id,date:s.done[id],...tally(s,id)})}
+ function adherence(s,eligible){
+  need(Array.isArray(eligible)&&new Set(eligible).size===eligible.length&&eligible.every(id=>session(s,id)),'Sesiones elegibles inválidas');
+  let finalized=0,done=0,required=0,omitted=0,reconstructed=0;
+  for(const id of eligible)if(own(s.done,id)){finalized++;const fixed=s.v2.stats.completion.find(c=>c.sessionId===id),t=fixed||tally(s,id);if(!fixed)reconstructed++;done+=t.done;required+=t.required;omitted+=t.omitted}
+  return {finalized,total:eligible.length,done,required,omitted,reconstructed,sessionRate:eligible.length?finalized/eligible.length:null,setRate:required?done/required:null};
+ }
+ function measure(r){
+  const i=Number(r.key.split('|').at(-2)),e=r.session.exercises[i];
+  // Legacy reps/seconds shared one field. Only plain integer rep prescriptions are eligible.
+  return /^\s*\d+\s*(?:[-–]\s*\d+\s*)?$/.test(String(e?.reps??''))&&!e?.unilateral&&r.variant===e?.name?'reps':'unspecified';
+ }
+ function contextKey(c){return JSON.stringify([c.mode,c.equipment,c.barLb??null,c.units??null,c.bodyLb??null])}
+ function groups(s,variant,from=null,to=Date.now()){
+  const result=new Map();let excluded=0;
+  for(const r of records(s)){
+   if(r.variant!==variant)continue;
+   const l=r.log,c=r.loadContext,t=Date.parse(l.date);
+   if(!l.done||!finite(l.weight)||!Number.isFinite(t)||t>to||from!==null&&t<from||!c||!loads.comparable(c,c)){excluded++;continue}
+   if(c.mode==='bar_total'&&(!finite(c.barLb)||l.weight<c.barLb)||c.mode==='assisted'&&c.bodyLb!=null&&l.weight>c.bodyLb){excluded++;continue}
+   const m=measure(r),key=JSON.stringify([r.variant,contextKey(c),m]);if(!result.has(key))result.set(key,{key,variant:r.variant,context:copy(c),measure:m,rows:[]});
+   const nominal=loads.describe(l.weight,c).nominal,load=['bar_total','plates_side'].includes(c.mode)?nominal:l.weight;
+   const reps=m==='reps'&&Number.isInteger(l.reps)&&l.reps>0?l.reps:null,rpe=Number.isFinite(l.rpe)&&l.rpe>=1&&l.rpe<=10?l.rpe:null;
+   const volume=reps!==null&&nominal!==null&&['bar_total','plates_side','dumbbell_each','machine_arm'].includes(c.mode)?nominal*reps:null;
+   const e1rm=reps!==null&&reps<=6&&rpe!==null&&rpe>=9&&['bar_total','plates_side'].includes(c.mode)&&nominal>0?nominal*(reps===1?1:1+reps/30):null;
+   result.get(key).rows.push({key:r.key,sessionId:r.session.id,date:l.date,weight:l.weight,load,reps,rpe,volume:Number.isFinite(volume)?volume:null,e1rm:Number.isFinite(e1rm)?e1rm:null});
+  }
+  for(const g of result.values())g.rows.sort((a,b)=>Date.parse(a.date)-Date.parse(b.date)||a.key.localeCompare(b.key));
+  return {groups:[...result.values()],excluded};
+ }
+ function summarize(g){
+  const rows=g.rows,points=[],by=new Map();for(const r of rows){
+   if(!by.has(r.sessionId))by.set(r.sessionId,[]);by.get(r.sessionId).push(r);
+  }
+  const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null,max=a=>a.length?Math.max(...a):null;
+  const lower=g.context.mode==='assisted';
+  const best=a=>a.length?(lower?Math.min(...a):Math.max(...a)):null;
+  for(const [id,a] of by){
+   const volumes=a.map(x=>x.volume).filter(x=>x!==null);
+   points.push({id,date:a.at(-1).date,load:best(a.map(x=>x.load).filter(x=>x!==null)),reps:avg(a.map(x=>x.reps).filter(x=>x!==null)),rpe:avg(a.map(x=>x.rpe).filter(x=>x!==null)),volume:volumes.length?volumes.reduce((x,y)=>x+y,0):null,volumeSets:volumes.length,sets:a.length,e1rm:max(a.map(x=>x.e1rm).filter(x=>x!==null))});
+  }
+  points.sort((a,b)=>Date.parse(a.date)-Date.parse(b.date));
+  const volumes=rows.map(x=>x.volume).filter(x=>x!==null),loads=rows.map(x=>x.load).filter(x=>x!==null);
+  // Bodyweight and assistance are not strength PRs; selected machine resistance is only comparable on same machine.
+  const pr=lower||g.context.mode==='bodyweight_added'?null:best(loads);
+  return {points,sets:rows.length,pr,bestE1rm:max(rows.map(x=>x.e1rm).filter(x=>x!==null)),volume:volumes.length?volumes.reduce((x,y)=>x+y,0):null,volumeSets:volumes.length};
+ }
+ function csv(s){
+  const header=['kind','program','session_id','session_title','exercise_index','variant','set_index','date','done','raw_weight_lb','load_mode','equipment','bar_lb','implement_count','body_lb','nominal_lb','reps_or_seconds','rpe','planned_weight_lb','planned_reps','rest_seconds','plan_index','note'];
+  const rows=[header],program=s.program?.title||s.program?.name||'';
+  const ctx=c=>[c?.mode||'unknown',c?.equipment,c?.barLb,c?.units,c?.bodyLb];
+  for(const r of records(s)){
+   const [j,i]=r.key.split('|').slice(-2).reverse().map(Number),l=r.log,c=r.loadContext;
+   rows.push(['effective',program,r.session.id,r.session.title,i,r.variant,j,l.date,l.done,l.weight,...ctx(c),loads.describe(l.weight,c).nominal,l.reps,l.rpe]);
+  }
+  for(const [pi,p] of s.v2.coach.plans.entries())for(const [j,w] of p.warmups.entries()){
+   const a=w.actual;rows.push(['warmup',program,p.sessionId,session(s,p.sessionId)?.title,p.exerciseIndex,p.variant,j,a.date,a.done,a.weight,...ctx(p.context),loads.describe(a.weight,p.context).nominal,a.reps,a.rpe,w.weight,w.reps,w.rest,pi]);
+  }
+  for(const n of s.v2.stats.notes)rows.push(['note',program,n.sessionId,session(s,n.sessionId)?.title,n.exerciseIndex,n.variant,null,n.updated,...Array(14).fill(null),n.text]);
+  const escape=v=>{let str=v==null?'':String(v);if(typeof v==='string'&&/^[\s\uFEFF]*[=+\-@]/.test(str)||typeof v==='string'&&/^[\t\r\n]/.test(str))str="'"+str;return '"'+str.replace(/"/g,'""')+'"'};
+  return '\uFEFF'+rows.map(r=>header.map((_,i)=>escape(r[i])).join(',')).join('\r\n')+'\r\n';
+ }
+ return {normalize,note,saveNote,capture,adherence,groups,summarize,csv,empty:s=>!s.v2.stats.notes.length&&!s.v2.stats.completion.length};
+}
 function createSessionAPI(PB){
   const {V1,V2}=PB,own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),clone=x=>JSON.parse(JSON.stringify(x));
   const need=(ok,msg)=>{if(!ok)throw Error(msg)};
   const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
   const slot=(s,id,i)=>s.program?.sessions.find(x=>x.id===id)?.exercises[i];
-  const training=trainingAPI(slot),loads=createLoadAPI(),coach=createCoachAPI(slot,training,loads,records),recovery=createRecoveryAPI(records);
+  const training=trainingAPI(slot),loads=createLoadAPI(),coach=createCoachAPI(slot,training,loads,records),recovery=createRecoveryAPI(records),stats=createStatsAPI(records,slot,training,loads);
   function normalize(s){
     PB.validate(s); need(s.version===2,'Se requiere V2');
     if(!own(s.v2,'archives'))s.v2.archives=[];
@@ -283,7 +370,7 @@ function createSessionAPI(PB){
       // Reuse the V1/V2 validator for the archived records, without recursion.
       PB.validate({...s,logs:a.logs,v2:{loadTypes:a.loadTypes}});
     }
-    return recovery.normalize(coach.normalize(loads.normalize(training.normalize(s))));
+    return stats.normalize(recovery.normalize(coach.normalize(loads.normalize(training.normalize(s)))));
   }
   function changeVariant(s,id,i,variant){
     normalize(s);const e=slot(s,id,i),k=id+'|'+i;
@@ -347,14 +434,15 @@ function createSessionAPI(PB){
   function v1Export(s){
     normalize(s);need(s.v2.archives.length===0,'Hay variantes archivadas. V1 no puede representarlas; conserva el respaldo V2 y no reviertas todavía.');
     need(Object.values(s.v2.loadTypes).every(x=>x==='unknown'),'V1 no conserva los tipos de carga confirmados');
-    need(Object.keys(s.v2).every(k=>['archives','loadTypes','legacyBaseline','training','equipment','loadDetails','coach','recovery'].includes(k)),'V1 no representa todos los metadatos nuevos');
+    need(Object.keys(s.v2).every(k=>['archives','loadTypes','legacyBaseline','training','equipment','loadDetails','coach','recovery','stats'].includes(k)),'V1 no representa todos los metadatos nuevos');
+    need(stats.empty(s),'V1 no conserva notas o resúmenes de finalización');
     need(recovery.empty(s),'V1 no conserva el calendario o registros de recuperación');
     need(coach.empty(s),'V1 no conserva los calentamientos o planes aceptados');
     need(loads.empty(s),'V1 no conserva los perfiles o detalles de carga');
     need(training.empty(s),'V1 no puede conservar las adaptaciones o correcciones');
     const x=clone(s);delete x.v2;x.version=1;PB.validate(x);return x;
   }
-  return {open,normalize,changeVariant,changeCount,records,markLog,portable,prepare,v1Export,training,loads,coach,recovery};
+  return {open,normalize,changeVariant,changeCount,records,markLog,portable,prepare,v1Export,training,loads,coach,recovery,stats};
 }
 const PBSession=createSessionAPI(typeof PBStorage!=='undefined'?PBStorage:require('./storage.js'));
 if(typeof module!=='undefined'&&module.exports)module.exports=PBSession;
