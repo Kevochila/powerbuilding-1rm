@@ -37,7 +37,7 @@ function trainingAPI(slot){
     const stored=[s.choices[id+'|'+i],...s.v2.archives.filter(x=>x.slot===id+'|'+i).map(x=>x.variant)],custom=s.v2.training.custom.find(x=>x.id===id&&x.i===i)?.names||[];
     // Keep legacy spellings, but avoid adding suggestions that duplicate them case-insensitively.
     const original=[...new Set([e.name,...(Array.isArray(e.alternatives)?e.alternatives:[]),...stored,...custom].filter(x=>typeof x==='string'&&x.length))];
-    return [...original,...a.filter(x=>!original.some(y=>canon(x)===canon(y)))];
+    const suggestionKey=x=>canon(x).replace(/[’‘]/g,"'");return [...original,...a.filter(x=>!original.some(y=>suggestionKey(x)===suggestionKey(y)))];
   }
   function add(s,id,i,value){need(slot(s,id,i)&&clean(value),'Nombre de 1 a 100 caracteres');const v=value.trim().replace(/\s+/g,' '),match=options(s,id,i).find(x=>canon(x)===canon(v));if(match)return match;let a=s.v2.training.custom.find(x=>x.id===id&&x.i===i);if(!a){a={id,i,names:[]};s.v2.training.custom.push(a)}a.names.push(v);return v}
   function correct(s,id,i,to){const e=slot(s,id,i),k=id+'|'+i,from=s.choices[k]||e?.name;need(e&&options(s,id,i).includes(to)&&clean(from)&&clean(to),'Variante inválida');if(from===to)return;need(!s.v2.archives.some(a=>a.slot===k&&a.variant===to),'Destino con historial archivado: no se fusionarán datos');need(Object.keys(s.logs).some(x=>x.startsWith(k+'|')),'No hay series que corregir');s.v2.training.corrections.push({id,i,from,to,date:new Date().toISOString()});s.choices[k]=to}
