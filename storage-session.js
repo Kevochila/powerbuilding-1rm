@@ -223,6 +223,7 @@ function createRecoveryAPI(records){
   const days=new Set(),ids=new Set();
   for(const d of r.days){need(obj(d)&&validDay(d.day)&&!days.has(d.day),'Fecha diaria inválida o duplicada');days.add(d.day);validData(d.data)}
   for(const e of r.schedule){need(obj(e)&&typeof e.sessionId==='string'&&session(s,e.sessionId)&&!ids.has(e.sessionId)&&(e.day===null||validDay(e.day))&&Array.isArray(e.history)&&e.history.every(x=>x===null||validDay(x)),'Sesión programada inválida');ids.add(e.sessionId)}
+  if(own(r,'active')){const a=r.active;need(obj(a)&&Object.keys(a).length===3&&session(s,a.sessionId)&&validDay(a.day)&&typeof a.startedAt==='string'&&Number.isFinite(Date.parse(a.startedAt)),'Inicio de entrenamiento inválido')}
   return s;
  }
  const daily=(s,day)=>s.v2.recovery.days.find(x=>x.day===day)?.data||{};
@@ -236,15 +237,24 @@ function createRecoveryAPI(records){
   need(validDay(day),'Fecha inválida');
   return {planned:s.v2.recovery.schedule.filter(x=>x.day===day).map(x=>({id:x.sessionId,completed:!!s.done[x.sessionId]})),completed:Object.entries(s.done).filter(([,t])=>localStamp(t)===day).map(([id])=>id),data:daily(s,day)};
  }
- function elapsed(s,variant,now=Date.now()){
-  let last=null,same=null,invalid=false;
-  function add(stamp,match){const t=Date.parse(stamp);if(!Number.isFinite(t)||t>now){invalid=true;return}if(last===null||t>last)last=t;if(match&&(same===null||t>same))same=t}
-  for(const t of Object.values(s.done))add(t,false);
-  for(const r of records(s))if(r.log.done){add(r.log.date,r.variant===variant)}
-  return {hours:last===null?null:(now-last)/3600000,sameHours:same===null?null:(now-same)/3600000,invalid};
+ // Explicit division labels only; mixed and unknown divisions remain conservative.
+ function division(s,id){
+  const q=session(s,id);if(!q)return null;
+  const v=String(q.division||q.title||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase();
+  if(/^(UPPER|TREN SUPERIOR)(?:\s*(?:#?\s*\d+|[AB]))?$/.test(v))return 'upper';
+  if(/^(LOWER|TREN INFERIOR)(?:\s*(?:#?\s*\d+|[AB]))?$/.test(v))return 'lower';
+  return null;
  }
- function policy(s,variant,now=Date.now(),day=dayKey(new Date(now))){
-  const d=daily(s,day),e=elapsed(s,variant,now),reasons=[];
+ function elapsed(s,variant,now=Date.now(),excludeId=null){
+  let last=null,same=null,invalid=false;const latestIds=new Set();
+  function add(stamp,match,id){const t=Date.parse(stamp);if(!Number.isFinite(t)||t>now){invalid=true;return}if(id===excludeId)return;if(last===null||t>last){last=t;latestIds.clear();latestIds.add(id)}else if(t===last)latestIds.add(id);if(match&&(same===null||t>same))same=t}
+  for(const [id,t] of Object.entries(s.done))add(t,false,id);
+  for(const r of records(s))if(r.log.done)add(r.log.date,r.variant===variant,r.session.id);
+  for(const p of s.v2.coach.plans)for(const w of p.warmups)if(w.actual.done)add(w.actual.date,p.variant===variant,p.sessionId);
+  return {hours:last===null?null:(now-last)/3600000,sameHours:same===null?null:(now-same)/3600000,invalid,lastSessionId:latestIds.size===1?[...latestIds][0]:null};
+ }
+ function policy(s,variant,now=Date.now(),day=dayKey(new Date(now)),sessionId=null){
+  const d=daily(s,day),e=elapsed(s,variant,now,sessionId),reasons=[],info=[];
   let level='normal';
   const caution=x=>{if(level==='normal')level='caution';reasons.push(x)},manual=x=>{level='manual';reasons.push(x)};
   if(d.pain===true)manual('Dolor no habitual: evita entrenar el movimiento doloroso; si es intenso o persiste, busca valoración.');
@@ -255,13 +265,40 @@ function createRecoveryAPI(records){
   else if(d.energy===2||d.fatigue===4||d.soreness===4)caution('Recuperación subjetiva limitada.');
   if(!['sleep','energy','fatigue','soreness','pain'].every(k=>own(d,k)))caution('Falta completar el registro de recuperación de hoy.');
   if(e.invalid)caution('Hay fechas de entrenamiento faltantes o futuras; no se estima un aumento.');
-  if(e.hours!==null&&e.hours<24)caution('Menos de 24 horas desde la última actividad de fuerza registrada.');
+  const before=division(s,e.lastSessionId),current=division(s,sessionId),alternate=!!before&&!!current&&before!==current;
+  if(e.hours!==null&&e.hours<24){
+   if(e.hours<12)caution('Menos de 12 horas desde la actividad de fuerza anterior: precaución elevada.');
+   else if(e.hours<20)caution('Menos de 20 horas desde la actividad de fuerza anterior: evaluación conservadora.');
+   else if(alternate)info.push('Entre 20 y 24 horas, con divisiones superior/inferior diferentes: margen orientativo; se mantienen los demás controles.');
+   else caution('Entre 20 y 24 horas desde la actividad de fuerza anterior; división igual o no identificada.');
+  }
   if(e.sameHours!==null&&e.sameHours<24)manual('Menos de 24 horas desde series realizadas de esta variante.');
   else if(e.sameHours!==null&&e.sameHours<48)caution('Menos de 48 horas desde series realizadas de esta variante.');
-  return {level,reasons,hours:e.hours,sameHours:e.sameHours,noIncrease:level!=='normal',noRecommendation:level==='manual'};
+  return {level,reasons,info,hours:e.hours,sameHours:e.sameHours,lastSessionId:e.lastSessionId,alternate,noIncrease:level!=='normal',noRecommendation:level==='manual'};
  }
- function empty(s){return !s.v2.recovery.days.length&&!s.v2.recovery.schedule.length}
- return {normalize,dayKey,validDay,shift,daily,saveDay,schedule,events,elapsed,policy,empty};
+ function active(s,now=Date.now()){const a=s.v2.recovery.active;return a&&session(s,a.sessionId)&&!s.done[a.sessionId]&&Date.parse(a.startedAt)<=now?a:null}
+ function begin(s,id,day,now=Date.now()){
+  need(session(s,id)&&!s.done[id]&&validDay(day)&&Number.isFinite(now),'Sesión no disponible para comenzar');
+  const a=active(s,now);
+  s.v2.recovery.active={sessionId:id,day,startedAt:a?.sessionId===id?a.startedAt:new Date(now).toISOString()};
+ }
+ function endSession(s,id){if(s.v2.recovery.active?.sessionId===id)delete s.v2.recovery.active}
+ function startChoice(s,eligible,day=dayKey(),now=Date.now()){
+  const pending=eligible.filter(q=>!s.done[q.id]),a=active(s,now);
+  if(a)return {session:session(s,a.sessionId),source:'active',ready:a.day===day};
+  const date=t=>{const v=Date.parse(t);return Number.isFinite(v)&&v<=now?v:-Infinity};
+  const lastDone=Math.max(-Infinity,...Object.values(s.done).map(date)),partials=new Map();
+  const add=(id,t)=>{const stamp=date(t);if(!s.done[id]&&stamp>lastDone)partials.set(id,Math.max(partials.get(id)??-Infinity,stamp))};
+  for(const r of records(s))if(r.log.done)add(r.session.id,r.log.date);
+  for(const p of s.v2.coach.plans)for(const w of p.warmups)if(w.actual.done)add(p.sessionId,w.actual.date);
+  if(partials.size){const [id]=[...partials].sort((a,b)=>b[1]-a[1])[0];return {session:session(s,id),source:'partial',ready:false}}
+  const planned=new Set(events(s,day).planned.filter(x=>!x.completed).map(x=>x.id));
+  const scheduled=pending.find(q=>planned.has(q.id))||s.program?.sessions.find(q=>planned.has(q.id)&&!s.done[q.id]&&(q.optional||q.week==='extra'));
+  if(scheduled)return {session:scheduled,source:'scheduled',ready:false};
+  return {session:pending[0]||null,source:'sequence',ready:false};
+ }
+ function empty(s){return !s.v2.recovery.days.length&&!s.v2.recovery.schedule.length&&!s.v2.recovery.active}
+ return {normalize,dayKey,validDay,shift,daily,saveDay,schedule,events,elapsed,policy,division,active,begin,endSession,startChoice,empty};
 }
 function createStatsAPI(records,slot,training,loads){
  const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x),need=(x,m)=>{if(!x)throw Error(m)},finite=x=>Number.isFinite(x)&&x>=0,copy=x=>JSON.parse(JSON.stringify(x)),date=x=>typeof x==='string'&&Number.isFinite(Date.parse(x));
