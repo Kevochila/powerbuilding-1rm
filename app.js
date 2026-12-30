@@ -17,7 +17,7 @@ const bar=(d,n)=>'<div class="bar"><i style="width:'+Math.min(100,n?d/n*100:0)+'
 
 const folds=new Map(),rests=new Map(),pendingSets=new Map();
 let renderedScope='';
-const screenScope=()=>JSON.stringify([store?.activeId?.(),view,view==='routine'?selected()?.id:view==='preflight'?calendarDay:null,view==='history'?hist:null]);
+const screenScope=()=>JSON.stringify([store?.activeId?.(),view,view==='routine'?selected()?.id:['calendar','preflight'].includes(view)?calendarDay:null,view==='history'?hist:null]);
 const exScope=(s,i)=>JSON.stringify([store?.activeId?.(),s.id,i,name(s,i)]);
 const foldKey=(s,i,k)=>exScope(s,i)+'|'+k;
 function fold(id,summary,body,open=false){return '<details class="compact" data-fold="'+esc(id)+'"'+((folds.get(id)??open)?' open':'')+'><summary>'+summary+'</summary>'+body+'</details>'}
