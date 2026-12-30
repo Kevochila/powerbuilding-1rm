@@ -112,8 +112,10 @@ function createCoachAPI(slot,training,loads,records){
     for(const p of c.plans){
       need(obj(p)&&typeof p.sessionId==='string'&&Number.isInteger(p.exerciseIndex)&&slot(s,p.sessionId,p.exerciseIndex)&&typeof p.variant==='string'&&p.variant.length>0&&date(p.created)&&num(p.target)&&Number.isFinite(p.increment)&&p.increment>0&&['manual','hold','reduce','increase'].includes(p.source)&&Array.isArray(p.warmups)&&p.warmups.length<=20,'Plan inválido');
       validateContext(p.context);
+      if(p.context.mode==='fixed_bar')need(p.target>0,'Objetivo de barra fija inválido');
       for(const w of p.warmups){
         need(obj(w)&&(w.weight===null||num(w.weight))&&Number.isInteger(w.reps)&&w.reps>=1&&w.reps<=100&&Number.isInteger(w.rest)&&w.rest>=0&&w.rest<=3600&&obj(w.actual),'Calentamiento inválido');
+        if(p.context.mode==='fixed_bar')need((w.weight===null||w.weight>0)&&(!Object.hasOwn(w.actual,'weight')||w.actual.weight>0),'Peso de calentamiento de barra fija inválido');
         for(const [k,v] of Object.entries(w.actual))need(actualValid(k,v),'Dato de calentamiento inválido');
         if(w.actual.done)need(num(w.actual.weight)&&Number.isInteger(w.actual.reps)&&date(w.actual.date),'Calentamiento completado sin datos');
       }
