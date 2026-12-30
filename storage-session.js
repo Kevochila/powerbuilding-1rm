@@ -45,7 +45,7 @@ function trainingAPI(slot){
   return {normalize,enabled,setEnabled,target,setTarget,count,omitted,setOmitted,tally,options,add,correct,empty};
 }
 function createLoadAPI(){
- const modes={unknown:'Sin confirmar',bar_total:'Peso total de barra',plates_side:'Discos por lado',dumbbell_each:'Peso por mancuerna',machine_arm:'Peso por brazo de máquina',machine_selected:'Resistencia seleccionada',assisted:'Peso de asistencia',bodyweight_added:'Peso corporal + lastre'};
+ const modes={unknown:'Sin confirmar',bar_total:'Peso total de barra',fixed_bar:'Barra con peso fijo',plates_side:'Discos por lado',dumbbell_each:'Peso por mancuerna',machine_arm:'Peso por brazo de máquina',machine_selected:'Resistencia seleccionada',assisted:'Peso de asistencia',bodyweight_added:'Peso corporal + lastre'};
  const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x),num=x=>Number.isFinite(x)&&x>=0,need=(v,m)=>{if(!v)throw Error(m)};
  function context(c){
   need(obj(c)&&own(modes,c.mode)&&c.mode!=='unknown'&&typeof c.equipment==='string'&&c.equipment.trim()&&c.equipment.length<=100,'Selecciona tipo y equipo');
@@ -54,6 +54,13 @@ function createLoadAPI(){
   if(['bar_total','plates_side'].includes(c.mode)&&c.barLb!=null){need(num(c.barLb),'Barra inválida');x.barLb=c.barLb}
   if(['dumbbell_each','machine_arm'].includes(c.mode)&&c.units!=null){need([1,2].includes(c.units),'Implementos inválidos');x.units=c.units}
   if(['assisted','bodyweight_added'].includes(c.mode)&&c.bodyLb!=null){need(Number.isFinite(c.bodyLb)&&c.bodyLb>0,'Peso corporal inválido');x.bodyLb=c.bodyLb}
+  if(c.mode==='fixed_bar'){
+   need(c.barLb==null&&c.units==null&&c.bodyLb==null,'Una barra de peso fijo no utiliza barra vacía, implementos ni peso corporal');
+   if(c.availableLb!=null){
+    need(Array.isArray(c.availableLb)&&c.availableLb.length>=1&&c.availableLb.length<=100&&c.availableLb.every(w=>Number.isFinite(w)&&w>0&&w<=10000),'Indica de 1 a 100 pesos disponibles positivos');
+    const weights=[...c.availableLb].sort((a,b)=>a-b);need(weights.every((w,i)=>!i||w-weights[i-1]>1e-6),'Pesos disponibles duplicados');x.availableLb=weights;
+   }
+  }
   return x;
  }
  function normalize(s){
@@ -72,12 +79,13 @@ function createLoadAPI(){
   need(e,'Serie inexistente');let t,d;
   if((s.choices[slot]||e.name)===v&&own(s.logs,k)){t=s.v2.loadTypes;d=s.v2.loadDetails}
   else{const a=s.v2.archives.find(a=>a.slot===slot&&a.variant===v&&own(a.logs,k));need(a,'Registro inexistente');t=a.loadTypes;d=a.loadDetails}
-  if(c.mode==='unknown'){t[k]='unknown';delete d[k];return}const x=context(c);t[k]=x.mode;d[k]=x;
+  if(c.mode==='unknown'){t[k]='unknown';delete d[k];return}const x=context(c);if(x.mode==='fixed_bar')delete x.availableLb;t[k]=x.mode;d[k]=x;
  }
  function applyNew(s,k,v){const p=profile(s,v);if(p&&s.v2.loadTypes[k]==='unknown')confirm(s,k,v,p)}
  function describe(w,c){
   const r={label:modes[c?.mode||'unknown'],nominal:null,perSide:null};if(!c||c.mode==='unknown'||!num(w))return r;const x=context(c);
   if(x.mode==='bar_total'){r.nominal=w;if(x.barLb!=null&&w>=x.barLb)r.perSide=(w-x.barLb)/2}
+  if(x.mode==='fixed_bar')r.nominal=w;
   if(x.mode==='plates_side'){r.nominal=x.barLb+2*w;r.perSide=w}
   if(['dumbbell_each','machine_arm'].includes(x.mode)&&x.units!=null)r.nominal=w*x.units;
   if(x.mode==='bodyweight_added'&&x.bodyLb!=null)r.nominal=x.bodyLb+w;
@@ -95,7 +103,7 @@ function createLoadAPI(){
 }
 function createCoachAPI(slot,training,loads,records){
   const need=(ok,msg)=>{if(!ok)throw Error(msg)},obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x),num=x=>Number.isFinite(x)&&x>=0,copy=x=>JSON.parse(JSON.stringify(x)),date=x=>typeof x==='string'&&Number.isFinite(Date.parse(x));
-  const modes=['bar_total','plates_side','dumbbell_each','machine_arm','machine_selected'];
+  const modes=['bar_total','fixed_bar','plates_side','dumbbell_each','machine_arm','machine_selected'];
   const actualValid=(k,v)=>k==='weight'&&num(v)||k==='reps'&&Number.isInteger(v)&&v>=0&&v<=1000||k==='rpe'&&Number.isFinite(v)&&v>=1&&v<=10||k==='done'&&typeof v==='boolean'||k==='date'&&date(v);
   function validateContext(c){need(obj(c)&&loads.comparable(c,c),'Perfil de carga inválido');return c}
   function normalize(s){
@@ -119,7 +127,7 @@ function createCoachAPI(slot,training,loads,records){
     const m=String(value??'').trim().match(/^(\d+(?:\.\d+)?)\s*(?:[-–]\s*(\d+(?:\.\d+)?))?$/);
     if(!m)return null;const a=Number(m[1]),b=Number(m[2]??m[1]);return a>0&&b>=a?{min:a,max:b}:null;
   }
-  function usable(c,w){return c&&modes.includes(c.mode)&&num(w)&&(c.mode!=='bar_total'||num(c.barLb)&&w>=c.barLb)&&(!['dumbbell_each','machine_arm'].includes(c.mode)||[1,2].includes(c.units))}
+  function usable(c,w){return c&&modes.includes(c.mode)&&num(w)&&(c.mode!=='fixed_bar'||w>0)&&(c.mode!=='bar_total'||num(c.barLb)&&w>=c.barLb)&&(!['dumbbell_each','machine_arm'].includes(c.mode)||[1,2].includes(c.units))}
   function recommendation(s,id,i,increment,policy={}){
     const fail=reason=>({kind:'manual',weight:null,reason});
     const e=slot(s,id,i),v=variant(s,id,i),c=loads.profile(s,v);
@@ -150,10 +158,13 @@ function createCoachAPI(slot,training,loads,records){
     const missed=history.some(r=>Number.isFinite(r.log.rpe)&&r.log.rpe>(validTargets?Math.min(rpe.max,8):8)||validTargets&&Number.isInteger(r.log.reps)&&r.log.reps<reps.min);
     // For bar total use a full increment; for per-side use the raw input increment.
     // Cap changes by nominal weight where defined, and also by raw weight otherwise.
-    const baseline=loads.describe(w,c).nominal??w,delta=c.mode==='plates_side'?2*increment:['dumbbell_each','machine_arm'].includes(c.mode)?increment*c.units:increment;
-    const lower=w-increment,upper=w+increment;
+    const baseline=loads.describe(w,c).nominal??w,fixed=c.mode==='fixed_bar',available=fixed?(c.availableLb||[]).slice().sort((a,b)=>a-b):[];
+    const lower=fixed?available.filter(x=>x<w-1e-6).at(-1):w-increment,upper=fixed?available.find(x=>x>w+1e-6):w+increment;
+    const delta=c.mode==='plates_side'?2*increment:['dumbbell_each','machine_arm'].includes(c.mode)?increment*c.units:increment;
+    const down=fixed?w-lower:delta,up=fixed?upper-w:delta;
+    if(fixed&&!available.some(x=>Math.abs(x-w)<=1e-6))return fail('Confirma los pesos disponibles del juego de barras fijas; la carga anterior no figura en la lista. Sin sugerencia automática.');
     if(missed){
-      if(usable(c,lower)&&delta<=baseline*.10+1e-8)return {kind:'reduce',weight:lower,source,sets:history.length,reason:'RPE alto o repeticiones por debajo del objetivo. Considera bajar un incremento.'};
+      if(usable(c,lower)&&down<=baseline*.10+1e-8)return {kind:'reduce',weight:lower,source,sets:history.length,reason:'RPE alto o repeticiones por debajo del objetivo. Considera bajar un incremento.'};
       return fail('RPE alto o repeticiones insuficientes. Reduce manualmente; el incremento configurado no permite un ajuste pequeño.');
     }
     if(!complete||!validTargets)return hold('Faltan objetivos numéricos o RPE/repeticiones reales: mantener como referencia, sin aumento.');
@@ -163,7 +174,8 @@ function createCoachAPI(slot,training,loads,records){
     const priorIndex=Number(history[0].key.split('|').at(-2)),priorActive=variant(s,source,priorIndex)===v;
     const priorRequired=priorActive&&previousSlots.size===1?training.tally(s,source,priorIndex).required:Infinity;
     if(!same||history.length<2||history.length<priorRequired||history.length<training.count(s,id,i)||history.some(r=>r.log.reps<reps.max||r.log.rpe>Math.min(rpe.min-1,7)))return hold('No hay margen suficiente en todas las series para proponer un aumento.');
-    if(!usable(c,upper)||delta>baseline*.05+1e-8)return hold('El incremento configurado supera el límite conservador del 5%.');
+    if(fixed&&upper===undefined)return hold('No hay una barra más pesada en la lista de pesos disponibles.');
+    if(!usable(c,upper)||up>baseline*.05+1e-8)return hold(fixed?'La siguiente barra disponible supera el límite conservador del 5%. Mantén o decide manualmente.':'El incremento configurado supera el límite conservador del 5%.');
     return {kind:'increase',weight:upper,source,sets:history.length,reason:'Todas las series comparables alcanzaron las repeticiones altas con margen de RPE. Aumento opcional de un incremento (máximo 5%).'};
   }
   function ramp(target,c,increment,n){
@@ -176,7 +188,8 @@ function createCoachAPI(slot,training,loads,records){
     const result=[];for(let j=0;j<n;j++){
       let raw=c.mode==='plates_side'?Math.max(0,(total*fractions[j]-bar)/2):c.mode==='bar_total'?bar+Math.max(0,total*fractions[j]-bar):total*fractions[j];
       const floor=c.mode==='bar_total'?bar:0;
-      raw=floor+Math.floor((raw-floor+1e-9)/increment)*increment;
+      raw=c.mode==='fixed_bar'?(c.availableLb||[]).filter(w=>w<=raw+1e-6&&w<target-1e-6).sort((a,b)=>a-b).at(-1):floor+Math.floor((raw-floor+1e-9)/increment)*increment;
+      if(!Number.isFinite(raw))continue;
       if(raw>=target-1e-8||raw<0||raw===0&&!['plates_side','bar_total'].includes(c.mode)||result.some(x=>Math.abs(x.weight-raw)<1e-8))continue;
       result.push({weight:raw,reps:j===0?8:j===n-1?3:5,rest:j===0?60:j===n-1?120:90,actual:{}});
     }
@@ -186,6 +199,7 @@ function createCoachAPI(slot,training,loads,records){
     const v=variant(s,id,i),c=loads.profile(s,v);need(slot(s,id,i)&&c,'Configura el equipo primero');validateContext(c);
     need(num(target)&&Number.isFinite(increment)&&increment>0&&Number.isInteger(n)&&n>=0&&n<=5,'Objetivo inválido');
     need(c.mode!=='bar_total'||num(c.barLb)&&target>=c.barLb,'Confirma la barra y un total válido');
+    need(c.mode!=='fixed_bar'||target>0,'La barra de peso fijo debe tener un peso total positivo');
     const source=rec&&rec.weight===target&&['hold','reduce','increase'].includes(rec.kind)?rec.kind:'manual';
     const p={sessionId:id,exerciseIndex:i,variant:v,context:copy(c),created:new Date().toISOString(),target,increment,source,warmups:ramp(target,c,increment,n)};
     // Append-only plans preserve previous warmups when a user regenerates or changes equipment.
@@ -196,7 +210,7 @@ function createCoachAPI(slot,training,loads,records){
   }
   function editPlan(s,index,j,k,v){
     const p=s.v2.coach.plans[index],w=p?.warmups[j];need(w&&['weight','reps','rest'].includes(k),'Calentamiento inexistente');need(!Object.keys(w.actual).length,'El calentamiento ya tiene datos reales; crea un plan nuevo para cambiar la prescripción.');
-    need(k==='weight'&&(v===null||num(v)&&(p.context.mode==='assisted'?v>=p.target:v<=p.target)&&(p.context.mode!=='bar_total'||v>=p.context.barLb))||k==='reps'&&Number.isInteger(v)&&v>=1&&v<=100||k==='rest'&&Number.isInteger(v)&&v>=0&&v<=3600,'Objetivo inválido: no más carga que el trabajo; en asistencia, no menos ayuda');w[k]=v;
+    need(k==='weight'&&(v===null||num(v)&&(p.context.mode==='assisted'?v>=p.target:v<=p.target)&&(p.context.mode!=='bar_total'||v>=p.context.barLb)&&(p.context.mode!=='fixed_bar'||v>0))||k==='reps'&&Number.isInteger(v)&&v>=1&&v<=100||k==='rest'&&Number.isInteger(v)&&v>=0&&v<=3600,'Objetivo inválido: no más carga que el trabajo; en asistencia, no menos ayuda');w[k]=v;
   }
   function actual(s,index,j,k,v){
     const w=s.v2.coach.plans[index]?.warmups[j];need(w&&['weight','reps','rpe','done'].includes(k),'Serie de calentamiento inexistente');const next={...w.actual};
@@ -344,12 +358,12 @@ function createStatsAPI(records,slot,training,loads){
    if(r.variant!==variant)continue;
    const l=r.log,c=r.loadContext,t=Date.parse(l.date);
    if(!l.done||!finite(l.weight)||!Number.isFinite(t)||t>to||from!==null&&t<from||!c||!loads.comparable(c,c)){excluded++;continue}
-   if(c.mode==='bar_total'&&(!finite(c.barLb)||l.weight<c.barLb)||c.mode==='assisted'&&c.bodyLb!=null&&l.weight>c.bodyLb){excluded++;continue}
+   if(c.mode==='fixed_bar'&&l.weight<=0||c.mode==='bar_total'&&(!finite(c.barLb)||l.weight<c.barLb)||c.mode==='assisted'&&c.bodyLb!=null&&l.weight>c.bodyLb){excluded++;continue}
    const m=measure(s,r),key=JSON.stringify([r.variant,contextKey(c),m]);if(!result.has(key))result.set(key,{key,variant:r.variant,context:copy(c),measure:m,rows:[]});
-   const nominal=loads.describe(l.weight,c).nominal,load=['bar_total','plates_side'].includes(c.mode)?nominal:l.weight;
+   const nominal=loads.describe(l.weight,c).nominal,load=['bar_total','plates_side','fixed_bar'].includes(c.mode)?nominal:l.weight;
    const reps=m==='reps'&&Number.isInteger(l.reps)&&l.reps>0?l.reps:null,rpe=Number.isFinite(l.rpe)&&l.rpe>=1&&l.rpe<=10?l.rpe:null;
-   const volume=reps!==null&&nominal!==null&&['bar_total','plates_side','dumbbell_each','machine_arm'].includes(c.mode)?nominal*reps:null;
-   const e1rm=reps!==null&&reps<=6&&rpe!==null&&rpe>=9&&['bar_total','plates_side'].includes(c.mode)&&nominal>0?nominal*(reps===1?1:1+reps/30):null;
+   const volume=reps!==null&&nominal!==null&&['bar_total','plates_side','fixed_bar','dumbbell_each','machine_arm'].includes(c.mode)?nominal*reps:null;
+   const e1rm=reps!==null&&reps<=6&&rpe!==null&&rpe>=9&&['bar_total','plates_side','fixed_bar'].includes(c.mode)&&nominal>0?nominal*(reps===1?1:1+reps/30):null;
    result.get(key).rows.push({key:r.key,sessionId:r.session.id,date:l.date,weight:l.weight,load,reps,rpe,volume:Number.isFinite(volume)?volume:null,e1rm:Number.isFinite(e1rm)?e1rm:null});
   }
   for(const g of result.values())g.rows.sort((a,b)=>Date.parse(a.date)-Date.parse(b.date)||a.key.localeCompare(b.key));
