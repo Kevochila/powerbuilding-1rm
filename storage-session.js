@@ -283,16 +283,17 @@ function createRecoveryAPI(records){
  }
  function endSession(s,id){if(s.v2.recovery.active?.sessionId===id)delete s.v2.recovery.active}
  function startChoice(s,eligible,day=dayKey(),now=Date.now()){
-  const pending=eligible.filter(q=>!s.done[q.id]),a=active(s,now);
+  const inCycle=q=>!s.program?.cycleCount||q?.cycle===s.program.cycleCount;
+  const pending=eligible.filter(q=>!s.done[q.id]&&inCycle(q)),a=active(s,now);
   if(a)return {session:session(s,a.sessionId),source:'active',ready:a.day===day};
   const date=t=>{const v=Date.parse(t);return Number.isFinite(v)&&v<=now?v:-Infinity};
   const lastDone=Math.max(-Infinity,...Object.values(s.done).map(date)),partials=new Map();
-  const add=(id,t)=>{const stamp=date(t);if(!s.done[id]&&stamp>lastDone)partials.set(id,Math.max(partials.get(id)??-Infinity,stamp))};
+  const add=(id,t)=>{const stamp=date(t);if(!s.done[id]&&inCycle(session(s,id))&&stamp>lastDone)partials.set(id,Math.max(partials.get(id)??-Infinity,stamp))};
   for(const r of records(s))if(r.log.done)add(r.session.id,r.log.date);
   for(const p of s.v2.coach.plans)for(const w of p.warmups)if(w.actual.done)add(p.sessionId,w.actual.date);
   if(partials.size){const [id]=[...partials].sort((a,b)=>b[1]-a[1])[0];return {session:session(s,id),source:'partial',ready:false}}
   const planned=new Set(events(s,day).planned.filter(x=>!x.completed).map(x=>x.id));
-  const scheduled=pending.find(q=>planned.has(q.id))||s.program?.sessions.find(q=>planned.has(q.id)&&!s.done[q.id]&&(q.optional||q.week==='extra'));
+  const scheduled=pending.find(q=>planned.has(q.id))||s.program?.sessions.find(q=>inCycle(q)&&planned.has(q.id)&&!s.done[q.id]&&(q.optional||q.week==='extra'));
   if(scheduled)return {session:scheduled,source:'scheduled',ready:false};
   return {session:pending[0]||null,source:'sequence',ready:false};
  }
@@ -494,10 +495,10 @@ function createProgramAPI(PB){
   need(isUniversal(s.program)&&!isCyclic(s.program),'Programa','Solo un programa universal finito puede convertirse');
   const d=copy(s.program.universalDocument);d.program.repeatMode='cycle';const next=copy(s);next.program=adapt(d);return next;
  }
- function readyForCycle(s){return isCyclic(s.program)&&s.program.sessions.filter(q=>q.cycle===s.program.cycleCount&&!q.optional).every(q=>own(s.done,q.id))&&!s.v2.recovery.active}
+ function readyForCycle(s){return isCyclic(s.program)&&s.program.sessions.filter(q=>q.cycle===s.program.cycleCount&&!q.optional).every(q=>own(s.done,q.id))&&(!s.v2.recovery.active||own(s.done,s.v2.recovery.active.sessionId))}
  function advanceCycle(s){
   need(readyForCycle(s),'Programa','Finaliza el ciclo y cualquier entrenamiento en curso antes de continuar');
-  const next=copy(s),t=adaptTemplate(s.program.universalDocument);next.program=cycleProgram(t,s.program.cycleCount+1,s.done);next.selected=next.program.sessions.find(q=>q.cycle===next.program.cycleCount&&!q.optional).id;return next;
+  const next=copy(s),t=adaptTemplate(s.program.universalDocument);next.program=cycleProgram(t,s.program.cycleCount+1,s.done);if(next.v2.recovery.active&&own(next.done,next.v2.recovery.active.sessionId))delete next.v2.recovery.active;next.selected=next.program.sessions.find(q=>q.cycle===next.program.cycleCount&&!q.optional).id;return next;
  }
  function legacy(p){guard(p);need(obj(p)&&p.version===1&&!own(p,'universalDocument'),'$','Formato antiguo no válido');need(!['logs','done','v2','rm','choices','selected','program'].some(k=>own(p,k)),'$','Parece un respaldo: usa Restaurar copia de seguridad');PB.validate({...PB.fresh(),program:p});for(const s of p.sessions){safeName(s.id,'Sesión '+s.id);need(!s.id.includes('|'),'Sesión '+s.id,'Identificador ambiguo; usa el respaldo original');for(const e of s.exercises){safeName(e.name,'Ejercicio '+e.name);if(Array.isArray(e.alternatives))for(const a of e.alternatives){need(typeof a==='string','Alternativas','Nombre inválido');safeName(a,'Alternativas')}}}return copy(p)}
  function inspect(raw){
