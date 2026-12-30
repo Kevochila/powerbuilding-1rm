@@ -182,6 +182,7 @@ function createCoachAPI(slot,training,loads,records){
     need(num(target)&&Number.isFinite(increment)&&increment>0&&Number.isInteger(n)&&n>=0&&n<=5,'Objetivo o número de calentamientos inválido');
     validateContext(c);if(!n||!usable(c,target))return [];
     if(target===0)return [];
+    if(c.mode==='fixed_bar'&&!(c.availableLb||[]).some(w=>Math.abs(w-target)<=1e-6))return [];
     const bar=c.mode==='bar_total'?c.barLb:c.mode==='plates_side'?c.barLb:0;
     const total=c.mode==='plates_side'?bar+2*target:target;
     const fractions=n===1?[.65]:n===2?[.45,.75]:n===3?[.4,.6,.8]:n===4?[.35,.5,.65,.8]:[.3,.45,.6,.7,.8];
@@ -213,8 +214,8 @@ function createCoachAPI(slot,training,loads,records){
     need(k==='weight'&&(v===null||num(v)&&(p.context.mode==='assisted'?v>=p.target:v<=p.target)&&(p.context.mode!=='bar_total'||v>=p.context.barLb)&&(p.context.mode!=='fixed_bar'||v>0))||k==='reps'&&Number.isInteger(v)&&v>=1&&v<=100||k==='rest'&&Number.isInteger(v)&&v>=0&&v<=3600,'Objetivo inválido: no más carga que el trabajo; en asistencia, no menos ayuda');w[k]=v;
   }
   function actual(s,index,j,k,v){
-    const w=s.v2.coach.plans[index]?.warmups[j];need(w&&['weight','reps','rpe','done'].includes(k),'Serie de calentamiento inexistente');const next={...w.actual};
-    if(v===null){need(k!=='done','Estado inválido');delete next[k]}else{need(actualValid(k,v),'Dato real inválido');next[k]=v}
+    const p=s.v2.coach.plans[index],w=p?.warmups[j];need(w&&['weight','reps','rpe','done'].includes(k),'Serie de calentamiento inexistente');const next={...w.actual};
+    if(v===null){need(k!=='done','Estado inválido');delete next[k]}else{need(actualValid(k,v)&&(k!=='weight'||p.context.mode!=='fixed_bar'||v>0),'Dato real inválido');next[k]=v}
     if(k==='done'&&v)next.date=next.date||new Date().toISOString();
     if(next.done)need(num(next.weight)&&Number.isInteger(next.reps)&&date(next.date),'Registra peso y repeticiones reales antes de marcar completada.');
     w.actual=next;
