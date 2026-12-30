@@ -1,0 +1,79 @@
+{
+  "format": "gymratz.program",
+  "schemaVersion": 1,
+  "program": {
+    "id": "example-cycle-001",
+    "name": "Ejemplo ficticio Upper / Lower repetible",
+    "description": "Plantilla de demostración de una semana. No es una recomendación de entrenamiento.",
+    "repeatMode": "cycle",
+    "weeks": [
+      {
+        "id": "w1",
+        "label": "Semana base",
+        "kind": "normal",
+        "sessions": [
+          {
+            "id": "s1",
+            "title": "Upper",
+            "division": "Upper",
+            "kind": "normal",
+            "blocks": [
+              {
+                "id": "b1",
+                "kind": "single",
+                "exercises": [
+                  {
+                    "id": "e1",
+                    "name": "Press de banca",
+                    "prescription": {
+                      "sets": 2,
+                      "reps": {
+                        "min": 6,
+                        "max": 8
+                      },
+                      "effort": {
+                        "kind": "rpe",
+                        "value": 7
+                      },
+                      "restSeconds": 120
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "s2",
+            "title": "Lower",
+            "division": "Lower",
+            "kind": "normal",
+            "blocks": [
+              {
+                "id": "b1",
+                "kind": "single",
+                "exercises": [
+                  {
+                    "id": "e1",
+                    "name": "Sentadilla con barra",
+                    "prescription": {
+                      "sets": 2,
+                      "reps": {
+                        "min": 6,
+                        "max": 8
+                      },
+                      "effort": {
+                        "kind": "rpe",
+                        "value": 7
+                      },
+                      "restSeconds": 120
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

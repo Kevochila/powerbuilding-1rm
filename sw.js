@@ -1,6 +1,6 @@
 'use strict';
-const VERSION='2.0-rc6',CACHE='powerbuilding-app-v2-rc6';
-const FILES=['./','./index.html','./storage.js?v=2.0-rc6','./storage-session.js?v=2.0-rc6','./app.js?v=2.0-rc6','./manifest.webmanifest','./icon-192.png','./icon-512.png','./apple-touch-icon.png','./logo.svg','./docs/schema/gymratz-program-v1.schema.json','./docs/examples/program-v1.example.json'];
+const VERSION='2.0-rc7',CACHE='powerbuilding-app-v2-rc7';
+const FILES=['./','./index.html','./storage.js?v=2.0-rc7','./storage-session.js?v=2.0-rc7','./app.js?v=2.0-rc7','./manifest.webmanifest','./icon-192.png','./icon-512.png','./apple-touch-icon.png','./logo.svg','./docs/schema/gymratz-program-v1.schema.json','./docs/examples/program-v1.example.json','./docs/examples/program-v1.cycle.example.json','./docs/gymratz-conversion-guide.txt','./docs/gymratz-conversion-prompt.txt'];
 const urls=FILES.map(x=>new URL(x,self.registration.scope).href),core=urls.slice(0,5);
 async function inspectCore(c){
  const missing=[];

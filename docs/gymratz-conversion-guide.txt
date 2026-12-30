@@ -1,0 +1,24 @@
+GymratZ RC7 — Guía funcional para conversión de programas
+Formato gymratz.program, schemaVersion 1. RC7 añade program.repeatMode opcional; versiones anteriores rechazan este campo. No es formato de respaldo.
+
+1. Duración y repetición
+- repeatMode "finite" (o ausente): termina al completar las sesiones obligatorias enumeradas.
+- repeatMode "cycle": las semanas enumeradas son una plantilla completa. Para una semana indefinida, incluye una semana; para varias, enumera cada una una vez. Debe existir al menos una sesión obligatoria. Al completar el ciclo, el usuario pulsa Iniciar siguiente ciclo; se crean instancias con IDs internos únicos. Registros, fechas, calentamientos, notas y ajustes anteriores se conservan. No se copian cargas aceptadas, variantes elegidas, omisiones, fechas ni readaptaciones; perfiles de equipo e historial siguen disponibles. No hay caducidad automática por fecha. La modalidad se elige en la vista previa y puede activarse en programas universales finitos existentes, previa confirmación.
+- Una descarga programada puede incluirse dentro de la plantilla. No se ejecuta una regla textual de descarga cada N semanas; no inventes semanas ni descargas ausentes.
+
+2. Prescripción y automatización
+- Se representan objetivos de reps, segundos, RPE/RIR, descanso y variaciones por serie. Esfuerzo real: RPE, no RIR. Los rangos de series comienzan en su mínimo y pueden ajustarse.
+- Usa una unidad de trabajo: reps o durationSeconds. Para reps por lado usa unilateral=true y repBasis="per_side"; si unilateral=true, repBasis es obligatorio. setOverrides se numera desde 1, no supera el mínimo de series y no cambia unidad.
+- Los grupos superset y circuit conservan orden, rondas, notas y descanso entre rondas; registro manual por ejercicio, sin dirección automática de rondas. Si rounds existe, todos los sets son enteros iguales a rounds. restSeconds y restAfterRoundSeconds en segundos; descansos por ronda no inician temporizadores automáticamente. 0 significa sin espera.
+- Cargas relativas (back-off), alternancia de equipo, porcentajes de 1RM y RIR no se convierten automáticamente en peso. Conserva reglas relativas en notas y usa setOverrides para reps/esfuerzo/descanso. percent1RM significa porcentaje de un 1RM e incluye liftRef; no es porcentaje del top set.
+- Recomendación conservadora de carga usa historial comparable de misma variante y perfil, RPE real, reps, recuperación y objetivos. Prescripciones universales complejas (RIR, grupos, unilateral, tiempo, alternativas seleccionadas y setOverrides) requieren carga manual. Incremento configurable en app. Doble progresión específica y deload dinámico son notas, no algoritmos.
+- Usa division="Upper" o "Lower" solo si corresponde; no clasifiques rutinas mixtas como independientes. Tolerancia de 20–24 h no elimina controles de dolor, fatiga, sueño, datos faltantes o misma variante reciente.
+- Días en title/notes son texto; fechas y recuperación se gestionan en app. Comenzar prioriza sesión activa, actividad pendiente, planificación de hoy y orden. Días opcionales no bloquean el ciclo.
+- Alternativas conservan prescripción base; objetivos diferentes requieren notas y ajuste manual. Nombres coherentes ayudan a relacionar historial; separa ejercicios con equipos diferentes.
+
+3. Validación
+- JSON de texto máximo 2 000 000 caracteres, profundidad 35, máximo 200 000 nodos. 1–100 semanas, hasta 300 sesiones y 5 000 ejercicios por definición, 80 ejercicios por sesión. Ciclos ejecutados no cuentan contra el límite de plantilla; dependen del espacio local.
+- IDs 1–80 caracteres, empiezan con alfanumérico; solo ASCII letras, números, punto, guion, guion bajo. Semanas únicas por programa, sesiones únicas por programa, bloques y ejercicios únicos por sesión (ejercicios incluso entre bloques). No uses nombres reservados de Object.prototype, __proto__, constructor o prototype. No añadas campos no admitidos.
+- single exactamente un ejercicio, sin rounds ni restAfterRoundSeconds; superset/circuit al menos dos. 1–20 series/rondas, rangos ordenados, 0–20 calentamientos; reps 1–1000, segundos de trabajo 1–3600, descanso 0–3600, RPE 1–10, RIR 0–10. setOverrides únicos, no vacíos, dentro del mínimo de series.
+- Alternativas sin duplicados ni nombre base (sin distinguir mayúsculas); videos HTTPS sin credenciales. No uses null para datos ausentes donde no lo permita el esquema.
+- Valida contra esquema y fuente. Validez técnica no garantiza idoneidad del entrenamiento. No publiques rutinas comerciales ni historial privado.
