@@ -250,7 +250,6 @@ function createRecoveryAPI(records){
   function add(stamp,match,id){const t=Date.parse(stamp);if(!Number.isFinite(t)||t>now){invalid=true;return}if(id===excludeId)return;if(last===null||t>last){last=t;latestIds.clear();latestIds.add(id)}else if(t===last)latestIds.add(id);if(match&&(same===null||t>same))same=t}
   for(const [id,t] of Object.entries(s.done))add(t,false,id);
   for(const r of records(s))if(r.log.done)add(r.log.date,r.variant===variant,r.session.id);
-  for(const p of s.v2.coach.plans)for(const w of p.warmups)if(w.actual.done)add(w.actual.date,p.variant===variant,p.sessionId);
   return {hours:last===null?null:(now-last)/3600000,sameHours:same===null?null:(now-same)/3600000,invalid,lastSessionId:latestIds.size===1?[...latestIds][0]:null};
  }
  function policy(s,variant,now=Date.now(),day=dayKey(new Date(now)),sessionId=null){
