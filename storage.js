@@ -24,7 +24,7 @@ function createStorageAPI() {
     const sessions=new Map();
     if(s.program!==null){
       const p=s.program;
-      require(obj(p)&&p.version===1&&Array.isArray(p.sessions)&&p.sessions.length>0&&p.sessions.length<=300,'Rutina inválida');
+      require(obj(p)&&p.version===1&&Array.isArray(p.sessions)&&p.sessions.length>0&&(p.sessions.length<=300||p.universalDocument?.program?.repeatMode==='cycle'&&Number.isSafeInteger(p.cycleCount)&&p.cycleCount>1&&p.cycleCount<=Object.keys(s.done).length+1&&p.sessions.length<=300*p.cycleCount),'Rutina inválida');
       for(const x of p.sessions){
         require(obj(x)&&typeof x.id==='string'&&x.id.length>0&&!sessions.has(x.id)&&typeof x.week==='string'&&typeof x.title==='string'&&Array.isArray(x.exercises)&&x.exercises.length>0,'Sesión inválida o duplicada');
         sessions.set(x.id,x);

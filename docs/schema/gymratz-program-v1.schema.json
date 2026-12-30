@@ -42,6 +42,12 @@
           "maxLength": 200,
           "pattern": "\\S"
         },
+        "repeatMode": {
+          "enum": [
+            "finite",
+            "cycle"
+          ]
+        },
         "weeks": {
           "type": "array",
           "items": {

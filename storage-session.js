@@ -400,7 +400,7 @@ function createProgramAPI(PB){
  const block=o({id,kind:en('single','superset','circuit'),rounds:int(1,20),restAfterRoundSeconds:int(0,3600),notes:str(2000),exercises:arr(exercise,1,40)},['id','kind','exercises']);
  const sess=o({id,title:str(),optional:bool,kind:en('normal','deload','test'),division:str(),notes:str(2000),blocks:arr(block,1,80)},['id','title','blocks']);
  const week=o({id,label:str(),kind:en('normal','deload'),sessions:arr(sess,0,100)},['id','sessions']);
- const schema={$schema:'https://json-schema.org/draft/2020-12/schema',title:'GymratZ program v1',...o({format:en('gymratz.program'),schemaVersion:{const:1},program:o({id,name:str(),description:str(4000),author:str(),objective:str(),weeks:arr(week,1,100)},['id','name','weeks'])},['format','schemaVersion','program'])};
+ const schema={$schema:'https://json-schema.org/draft/2020-12/schema',title:'GymratZ program v1',...o({format:en('gymratz.program'),schemaVersion:{const:1},program:o({id,name:str(),description:str(4000),author:str(),objective:str(),repeatMode:en('finite','cycle'),weeks:arr(week,1,100)},['id','name','weeks'])},['format','schemaVersion','program'])};
  function structural(x,s,p){
   if(s.oneOf){let ok=0,errors=[];for(const t of s.oneOf){try{structural(x,t,p);ok++}catch(e){errors.push(e.message)}}need(ok===1,p,'Formato o valor inválido. '+(errors[0]||'Debe coincidir con una sola opción.'))}
   if(own(s,'const'))need(x===s.const,p,'Se requiere versión '+s.const);
@@ -442,12 +442,13 @@ function createProgramAPI(PB){
    }
   }
   need(ns>0,'$.program.weeks','Se requiere al menos una sesión');
+  if(doc.program.repeatMode==='cycle')need(doc.program.weeks.some(w=>w.sessions.some(s=>!s.optional)),'$.program.repeatMode','Un ciclo requiere al menos una sesión obligatoria');
  }
  function validate(doc){guard(doc);structural(doc,schema,'$');semantic(doc);return doc}
  const range=x=>x===undefined?'N/A':typeof x==='number'?String(x):own(x,'value')?String(x.value):x.min+'-'+x.max;
  const effortText=x=>x?x.kind.toUpperCase()+' '+range(x):'Esfuerzo no indicado';
  function prescriptionText(p){return range(p.sets)+' series × '+(p.reps?range(p.reps)+' reps':range(p.durationSeconds)+' s')+(p.effort?' · '+effortText(p.effort):'')+(p.percent1RM?' · '+range(p.percent1RM)+'% 1RM ('+p.percent1RM.liftRef+')':'')+(p.restSeconds!==undefined?' · descanso '+p.restSeconds+' s':'')}
- function adapt(doc){validate(doc);const p=doc.program,sessions=[];
+ function adaptTemplate(doc){validate(doc);const p=doc.program,sessions=[];
   for(const [wi,w] of p.weeks.entries())for(const [si,s] of w.sessions.entries()){
    const exercises=[];for(const b of s.blocks)for(const e of b.exercises){const q=e.prescription,measure=e.repBasis==='per_side'?'per_side':q.reps?'reps':'seconds';
     exercises.push({name:e.name,exerciseId:e.id,sets:range(q.sets),reps:q.reps?range(q.reps):range(q.durationSeconds)+' SEC',rpe:q.effort?.kind==='rpe'?range(q.effort):'N/A',percent:q.percent1RM?range(q.percent1RM)+'%':'N/A',warmup:q.warmupSets===undefined?'N/A':String(q.warmupSets),rest:q.restSeconds===undefined?'N/A':q.restSeconds+' SEC',note:e.notes||'',alternatives:copy(e.alternatives||[]),video:e.video||'',unilateral:!!e.unilateral,universal:{blockId:b.id,kind:b.kind,rounds:b.rounds??null,restAfterRoundSeconds:b.restAfterRoundSeconds??null,blockNotes:b.notes||'',measure,repBasis:e.repBasis||'total',prescription:copy(q)}});
@@ -456,20 +457,60 @@ function createProgramAPI(PB){
   }
   return {version:1,title:p.name,universalDocument:copy(doc),sessions};
  }
- const isUniversal=p=>!!p&&own(p,'universalDocument');
- function validateStored(p){if(isUniversal(p))need(PB.eq(p,adapt(p.universalDocument)),'Rutina guardada','Documento universal no coincide con la representación derivada');return p}
+ const isUniversal=p=>!!p&&own(p,'universalDocument'),isCyclic=p=>isUniversal(p)&&p.universalDocument?.program?.repeatMode==='cycle';
+ // '~' is forbidden in source IDs, so generated occurrences cannot collide with template IDs.
+ const cycleId=(id,n)=>n===1?id:'~cycle~'+n+'~'+id;
+ function occurrence(s,n){return {...copy(s),id:cycleId(s.id,n),cycle:n}}
+ function cycleProgram(template,n,done={}){
+  const required=template.sessions.filter(s=>!s.optional);
+  need(Number.isSafeInteger(n)&&n>=1&&n<=Math.floor(Object.keys(done).length/required.length)+1,'Rutina guardada','Número de ciclos no justificado por el historial');
+  const sessions=[];
+  for(let k=1;k<=n;k++){
+   if(k<n)need(required.every(s=>own(done,cycleId(s.id,k))),'Rutina guardada','Ciclo anterior sin finalizar');
+   for(const s of template.sessions)sessions.push(occurrence(s,k));
+  }
+  return {...template,cycleCount:n,sessions};
+ }
+ function adapt(doc){const p=adaptTemplate(doc);return isCyclic(p)?cycleProgram(p,1):p}
+ function validateStored(p,done={}){
+  if(isUniversal(p)){
+   const t=adaptTemplate(p.universalDocument),expected=isCyclic(t)?cycleProgram(t,p.cycleCount,done):t;
+   need(PB.eq(p,expected),'Rutina guardada','Documento universal no coincide con la representación derivada');
+  }return p
+ }
+ // Persist the template once; derived occurrence IDs are recreated deterministically on load.
+ function compact(p){return isCyclic(p)?{...p,sessions:p.sessions.filter(s=>s.cycle===1)}:p}
+ function expand(p,done={}){
+  if(!isCyclic(p))return p;
+  const t=adaptTemplate(p.universalDocument),first=cycleProgram(t,1);
+  need(PB.eq(p,{...first,cycleCount:p.cycleCount}),'Rutina guardada','Plantilla cíclica compacta inválida');
+  return cycleProgram(t,p.cycleCount,done);
+ }
+ function withMode(c,mode){
+  need(c.kind==='universal'&&['finite','cycle'].includes(mode),'Importación','Modalidad no disponible');
+  const d=copy(c.definition);if(mode==='finite'&&!own(d.program,'repeatMode'))return c;d.program.repeatMode=mode;return inspect(JSON.stringify(d));
+ }
+ function enableCycle(s){
+  need(isUniversal(s.program)&&!isCyclic(s.program),'Programa','Solo un programa universal finito puede convertirse');
+  const d=copy(s.program.universalDocument);d.program.repeatMode='cycle';const next=copy(s);next.program=adapt(d);return next;
+ }
+ function readyForCycle(s){return isCyclic(s.program)&&s.program.sessions.filter(q=>q.cycle===s.program.cycleCount&&!q.optional).every(q=>own(s.done,q.id))&&!s.v2.recovery.active}
+ function advanceCycle(s){
+  need(readyForCycle(s),'Programa','Finaliza el ciclo y cualquier entrenamiento en curso antes de continuar');
+  const next=copy(s),t=adaptTemplate(s.program.universalDocument);next.program=cycleProgram(t,s.program.cycleCount+1,s.done);next.selected=next.program.sessions.find(q=>q.cycle===next.program.cycleCount&&!q.optional).id;return next;
+ }
  function legacy(p){guard(p);need(obj(p)&&p.version===1&&!own(p,'universalDocument'),'$','Formato antiguo no válido');need(!['logs','done','v2','rm','choices','selected','program'].some(k=>own(p,k)),'$','Parece un respaldo: usa Restaurar copia de seguridad');PB.validate({...PB.fresh(),program:p});for(const s of p.sessions){safeName(s.id,'Sesión '+s.id);need(!s.id.includes('|'),'Sesión '+s.id,'Identificador ambiguo; usa el respaldo original');for(const e of s.exercises){safeName(e.name,'Ejercicio '+e.name);if(Array.isArray(e.alternatives))for(const a of e.alternatives){need(typeof a==='string','Alternativas','Nombre inválido');safeName(a,'Alternativas')}}}return copy(p)}
  function inspect(raw){
   need(typeof raw==='string'&&raw.length<=2000000,'$','Archivo vacío o demasiado grande (máximo 2 MB de texto)');let d;try{d=JSON.parse(raw.replace(/^\uFEFF/,''))}catch(e){bad('$','JSON inválido. Revisa comillas, comas y llaves.')}
   need(obj(d),'$','Se esperaba un programa JSON');
-  if(own(d,'format')||own(d,'schemaVersion')){need(d.format==='gymratz.program','$.format','Formato desconocido; se requiere gymratz.program');need(d.schemaVersion===1,'$.schemaVersion','Versión no compatible; se requiere 1');return {kind:'universal',program:adapt(d),definition:copy(d),warnings:['Superseries, circuitos y prescripciones variables se muestran y registran manualmente.','Los porcentajes y RIR no se convierten automáticamente en cargas.']}}
+  if(own(d,'format')||own(d,'schemaVersion')){need(d.format==='gymratz.program','$.format','Formato desconocido; se requiere gymratz.program');need(d.schemaVersion===1,'$.schemaVersion','Versión no compatible; se requiere 1');return {kind:'universal',program:adapt(d),definition:copy(d),warnings:['Superseries, circuitos y prescripciones variables se muestran y registran manualmente.','Los porcentajes y RIR no se convierten automáticamente en cargas.',d.program.repeatMode==='cycle'?'Ciclo repetible: cada nueva vuelta conserva el historial y requiere iniciar el siguiente ciclo.':'Programa finito: al completar las sesiones obligatorias no se repite automáticamente.']}}
   const p=legacy(d);return {kind:'legacy',program:p,definition:copy(p),warnings:['Formato antiguo: se conserva íntegro, sin reinterpretar reglas ni identificadores.']};
  }
  function eligible(p,option,deloadFirst){const a=p?.sessions||[];if(isUniversal(p))return a.filter(s=>!s.optional);const b=a.filter(s=>s.week!=='extra'&&(!['10A','10B'].includes(s.week)||s.week===option));return deloadFirst?[...b.filter(s=>s.week!=='11'&&s.week!==option),...b.filter(s=>s.week==='11'),...b.filter(s=>s.week===option)]:b}
  function summary(c){const p=c.program,d=p.universalDocument?.program,a=p.sessions;return {name:p.title||p.name||'Rutina antigua',author:d?.author||p.author||'',description:d?.description||'',objective:d?.objective||'',weeks:d?d.weeks.length:new Set(a.map(s=>s.week)).size,sessions:a.length,exercises:a.reduce((n,s)=>n+s.exercises.length,0),optional:a.filter(s=>d?s.optional:s.week==='extra').length,deload:a.filter(s=>d?s.kind==='deload':s.week==='11').length,groups:d?d.weeks.flatMap(w=>w.sessions).flatMap(s=>s.blocks).filter(b=>b.kind!=='single').length:0}}
  function canInstall(s){return s.program===null&&!['logs','done','choices','counts'].some(k=>Object.keys(s[k]).length)&&!s.v2.archives.length&&!s.v2.training.sessions.length&&!s.v2.training.custom.length&&!s.v2.training.corrections.length&&!s.v2.coach.plans.length&&!s.v2.recovery.schedule.length&&!s.v2.stats.notes.length&&!s.v2.stats.completion.length&&!s.v2.stats.measures.length}
  function install(s,c){need(canInstall(s),'Importación','Ya hay una rutina o historial. Espera a la biblioteca multiprograma; no se reemplazará nada');const p=c.kind==='universal'?adapt(c.definition):legacy(c.definition);need(PB.eq(p,c.program),'Importación','La vista previa cambió; vuelve a validar');const n=copy(s);n.program=p;n.selected=null;PB.validate(n);return n}
- return {schema:copy(schema),validate,adapt,validateStored,isUniversal,inspect,eligible,summary,canInstall,install,prescriptionText,effortText};
+ return {schema:copy(schema),validate,adapt,validateStored,isUniversal,isCyclic,compact,expand,withMode,enableCycle,readyForCycle,advanceCycle,inspect,eligible,summary,canInstall,install,prescriptionText,effortText};
 }
 function createThemeAPI(){
  const defaults=Object.freeze({mode:'dark',accent:'#bb252f'}),presets=Object.freeze([['Rojo original','#bb252f'],['Azul','#2563eb'],['Verde','#16834a'],['Violeta','#8b5cf6'],['Rosa','#db2777'],['Naranja','#ea580c'],['Turquesa','#0891b2']].map(Object.freeze));
@@ -493,8 +534,8 @@ function createThemeAPI(){
 function createLibraryAPI(PB,normalize,portable,v1Export,programs,theme){
  const {V1,V2}=PB,own=(x,k)=>Object.prototype.hasOwnProperty.call(x,k),obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x),clone=x=>JSON.parse(JSON.stringify(x)),need=(x,m)=>{if(!x)throw Error(m)},format='gymratz.library',date=x=>typeof x==='string'&&Number.isFinite(Date.parse(x));
  const prefs=s=>({unit:s.unit,round:s.round,bar:s.bar,smithBarLb:s.v2.equipment.smithBarLb});
- function split(s){const x=portable(s);for(const k of ['unit','round','bar'])delete x[k];delete x.v2.equipment.smithBarLb;return x}
- function join(x,p){const s=clone(x);s.unit=p.unit;s.round=p.round;s.bar=p.bar;s.v2.equipment.smithBarLb=p.smithBarLb;return normalize(s)}
+ function split(s){const x=portable(s);x.program=programs.compact(x.program);for(const k of ['unit','round','bar'])delete x[k];delete x.v2.equipment.smithBarLb;return x}
+ function join(x,p){const s=clone(x);s.program=programs.expand(s.program,s.done);s.unit=p.unit;s.round=p.round;s.bar=p.bar;s.v2.equipment.smithBarLb=p.smithBarLb;return normalize(s)}
  const blank=()=>normalize(PB.migrate(PB.fresh()));
  function newId(root){for(let i=0;i<20;i++){const id='p-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);if(!root.entries.some(x=>x.id===id))return id}throw Error('No se pudo asignar un identificador local único')}
  function validate(r){
@@ -530,10 +571,16 @@ function createLibraryAPI(PB,normalize,portable,v1Export,programs,theme){
   if(root.entries.length===0)r.workspace=split(blank());
   r.activeProgramId=id;return validate(r)
  }
+ function transformProgram(root,op){
+  const r=clone(root),entry=r.entries.find(e=>e.id===r.activeProgramId);
+  need(entry&&entry.archived===null,'Selecciona un programa activo');
+  const before=join(entry.state,r.preferences),next=op(before);
+  normalize(next);entry.state=split(next);return validate(r);
+ }
  function choose(root,id){const r=clone(root),e=r.entries.find(x=>x.id===id);need(e&&e.archived===null,'Programa no disponible');r.activeProgramId=id;return r}
  function archive(root,id){const r=clone(root),e=r.entries.find(x=>x.id===id);need(e&&e.archived===null,'Programa no disponible');e.archived=new Date().toISOString();if(r.activeProgramId===id)r.activeProgramId=r.entries.find(x=>x.archived===null)?.id??null;return r}
  function restore(root,id){const r=clone(root),e=r.entries.find(x=>x.id===id);need(e&&e.archived!==null,'Programa no archivado');e.archived=null;if(r.activeProgramId===null)r.activeProgramId=id;return r}
- function list(r){return r.entries.map(e=>{const s=join(e.state,r.preferences),p=s.program,d=p.universalDocument?.program;return {id:e.id,name:p.title||p.name||'Rutina antigua',author:d?.author||p.author||'',archived:e.archived,active:e.id===r.activeProgramId,finished:Object.keys(s.done).length,total:programs.eligible(p,s.option,s.deloadFirst).length,selected:s.selected,records:Object.keys(s.logs).length+s.v2.archives.reduce((n,a)=>n+Object.keys(a.logs).length,0)}})}
+ function list(r){return r.entries.map(e=>{const s=join(e.state,r.preferences),p=s.program,d=p.universalDocument?.program;return {id:e.id,name:p.title||p.name||'Rutina antigua',author:d?.author||p.author||'',archived:e.archived,active:e.id===r.activeProgramId,finished:Object.keys(s.done).length,total:programs.eligible(p,s.option,s.deloadFirst).length,selected:s.selected,records:Object.keys(s.logs).length+s.v2.archives.reduce((n,a)=>n+Object.keys(a.logs).length,0),cycle:programs.isCyclic(p)?p.cycleCount:null,canRepeat:programs.isUniversal(p)&&!programs.isCyclic(p)&&p.sessions.some(x=>!x.optional)}})}
  function open(storage){
   const legacy=storage.getItem(V1),existing=storage.getItem(V2);let expected=existing,root;
   function check(){need(storage.getItem(V1)===legacy&&storage.getItem(V2)===expected,'Otra instancia modificó los datos. No se sobrescribieron los cambios.')}
@@ -551,7 +598,7 @@ function createLibraryAPI(PB,normalize,portable,v1Export,programs,theme){
   function transition(next,op,id){current(next);const packed=pack(root,next),r=op(packed,id);write(r);state=active(root);return state}
   function replace(next){const r=next?.format===format?clone(next):migrate(next);validate(r);snapshot();write(r);state=active(root);return state}
   function setAppearance(next,a){current(next);const r=pack(root,next);r.preferences.appearance=theme.validate(a);write(r);return {...r.preferences.appearance}}
-  return {get state(){return state},check,save,replace,appearance:()=>({...root.preferences.appearance}),setAppearance,add:(s,c)=>transition(s,add,c),choose:(s,id)=>transition(s,choose,id),archive:(s,id)=>transition(s,archive,id),restore:(s,id)=>transition(s,restore,id),list:()=>list(root),exportDraft:s=>{current(s);const r=pack(root,s);validate(r);return exportRoot(r)},export:s=>{current(s);check();return exportRoot(pack(root,s))},exportV1:s=>{current(s);check();return oldExport(pack(root,s))},activeId:()=>root.activeProgramId}
+  return {get state(){return state},check,save,replace,appearance:()=>({...root.preferences.appearance}),setAppearance,add:(s,c)=>transition(s,add,c),enableCycle:s=>transition(s,r=>transformProgram(r,programs.enableCycle)),advanceCycle:s=>transition(s,r=>transformProgram(r,programs.advanceCycle)),choose:(s,id)=>transition(s,choose,id),archive:(s,id)=>transition(s,archive,id),restore:(s,id)=>transition(s,restore,id),list:()=>list(root),exportDraft:s=>{current(s);const r=pack(root,s);validate(r);return exportRoot(r)},export:s=>{current(s);check();return exportRoot(pack(root,s))},exportV1:s=>{current(s);check();return oldExport(pack(root,s))},activeId:()=>root.activeProgramId}
  }
  function recover(storage,raw,observed){
   const r=prepare(raw),legacy=storage.getItem(V1),existing=storage.getItem(V2);
@@ -573,7 +620,7 @@ function createSessionAPI(PB){
   const slot=(s,id,i)=>s.program?.sessions.find(x=>x.id===id)?.exercises[i];
   const training=trainingAPI(slot),loads=createLoadAPI(),coach=createCoachAPI(slot,training,loads,records),recovery=createRecoveryAPI(records),stats=createStatsAPI(records,slot,training,loads),programs=createProgramAPI(PB);
   function normalize(s){
-    PB.validate(s); need(s.version===2,'Se requiere V2');programs.validateStored(s.program);
+    PB.validate(s); need(s.version===2,'Se requiere V2');programs.validateStored(s.program,s.done);
     if(!own(s.v2,'archives'))s.v2.archives=[];
     need(Array.isArray(s.v2.archives),'Archivo de variantes inválido');
     const seen=new Set();
